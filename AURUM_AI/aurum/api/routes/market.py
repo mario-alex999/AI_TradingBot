@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 
 from aurum.api.market_queries import TIMEFRAMES, MarketQueries
+from aurum.api import sse
 from aurum.database.repository import Repository
 
 STREAM_POLL_SECONDS = 1.0
@@ -21,12 +22,14 @@ HEARTBEAT_SECONDS = 15.0
 
 
 async def quote_events(mq: MarketQueries, is_disconnected: Callable[[], Awaitable[bool]],
-                       wanted: list[str] | None = None) -> AsyncIterator[str]:
-    """SSE frames: a quote whenever a stored quote changes, a keep-alive comment when idle."""
+                       wanted: list[str] | None = None, window: sse.Window | None = None) -> AsyncIterator[str]:
+    """SSE frames: a quote whenever a stored quote changes, a keep-alive comment when idle. Ends when ``window`` expires
+    (serverless hosting); the browser then reconnects and receives the current quotes again."""
+    window = window or sse.Window()
     last: dict[str, tuple[Any, Any, Any]] = {}
     idle = 0.0
-    yield "retry: 3000\n\n"
-    while not await is_disconnected():
+    yield window.retry_line
+    while not window.expired() and not await is_disconnected():
         quotes = await anyio.to_thread.run_sync(lambda: mq.quotes(wanted))
         sent = False
         for q in quotes:

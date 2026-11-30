@@ -208,6 +208,28 @@ def test_callback_validation(ha):
     assert ha.svc.handle_callback(N8N, raw, {})[1]["status"] == "RUNNING"
 
 
+def test_callback_ids_are_scoped_to_their_execution(ha):
+    """A new n8n instance numbers its executions from 1 again, so it reuses callback ids like '3-completed'. They must be
+    applied to the new execution, not dropped as duplicates of an older execution's callbacks."""
+    old, _ = ha.trigger("old-run")
+    ha.svc.dispatch_due()
+    assert ha.callback(old["execution_id"], "completed", cb_id="3-completed")[1]["status"] == "SUCCEEDED"
+    new, _ = ha.trigger("new-run")
+    ha.svc.dispatch_due()
+    code, body = ha.callback(new["execution_id"], "completed", cb_id="3-completed")
+    assert code == 200 and body.get("duplicate") is not True and body["status"] == "SUCCEEDED"
+    assert ha.status(new["execution_id"]) == "SUCCEEDED"
+    # An exact replay for the same execution is still recognised.
+    assert ha.callback(new["execution_id"], "completed", cb_id="3-completed")[1]["duplicate"] is True
+    # The execution detail shows the id as the sender wrote it.
+    cbs = ha.svc.get_execution(new["execution_id"])["callbacks"]
+    assert [c["callback_id"] for c in cbs] == ["3-completed"]
+    # Very long sender ids still fit the 64-character key.
+    long_run, _ = ha.trigger("long-run")
+    ha.svc.dispatch_due()
+    assert ha.callback(long_run["execution_id"], "completed", cb_id="x" * 64)[1]["status"] == "SUCCEEDED"
+
+
 def test_signature_required_mode_and_secret_rotation(tmp_path, m08_template_root):
     h = H(tmp_path, m08_template_root, n8n_webhook_shared_secret="new-secret-abcdefghijklmnop",
           n8n_webhook_shared_secret_previous=SECRET)

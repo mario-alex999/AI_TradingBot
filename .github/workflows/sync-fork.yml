@@ -1,0 +1,36 @@
+# Keeps a fork that Vercel deploys from up to date with this repository.
+#
+# The hosted AURUM projects (aurum-api, aurum-ai) deploy from a fork. Without this, every merge here needs a manual
+# "Sync fork" on GitHub before it reaches the live site. In the fork this job merges the deploy branch from upstream
+# every 10 minutes (and on demand from the Actions tab); the push then triggers the Vercel deployments.
+#
+# It does nothing in the original repository. In a fork it needs Actions enabled once (fork -> Actions tab -> enable).
+# GitHub's own token cannot update workflow files, so a merge that changes .github/workflows still needs one manual
+# "Sync fork"; the job reports that case as a failure.
+name: Sync fork from upstream
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-fork
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository != 'mario-alex999/AI_TradingBot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Merge the upstream deploy branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: claude/aurum-frontend-foundation
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch="$BRANCH" \
+            --jq '"\(.merge_type): \(.message)"'
