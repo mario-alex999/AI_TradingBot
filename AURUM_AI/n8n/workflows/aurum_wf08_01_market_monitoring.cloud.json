@@ -1014,7 +1014,7 @@
             {
               "id": "aurum-api",
               "name": "aurumApi",
-              "value": "https://YOUR-AURUM-API-HOST/api/v1/orchestration",
+              "value": "https://aurum-api-nine.vercel.app/api/v1/orchestration",
               "type": "string"
             },
             {

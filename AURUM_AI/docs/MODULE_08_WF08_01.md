@@ -106,7 +106,7 @@ The deployed demo runs without a resident Module 08 worker:
 * **Worker pass over HTTP**: `POST /api/v1/orchestration/worker/tick` runs one worker pass (bridge, deliver, schedules,
   dispatch, time-outs, health when due, Module 05 signal outcomes every 5 minutes; with `TWELVE_DATA_API_KEY` set, first the cloud backup price feed, which fetches
   only while the MT5 PC sends no prices: [BACKUP_PRICES.md](BACKUP_PRICES.md)). It accepts only service tokens with the `orchestration:tick` scope.
-* **Timer**: Supabase `pg_cron` job `aurum-worker-tick` calls that endpoint every minute through `pg_net`. Its token is
+* **Timer**: Supabase `pg_cron` job `aurum-worker-tick` calls that endpoint every 2 minutes (`*/2 * * * *`) through `pg_net`. Its token is
   read from the Supabase vault (`aurum_tick_token`) at run time. Overlapping passes are safe (claims, leases and unique
   schedule slots).
 * **Service tokens**: `n8n-wf08-01` (`orchestration:view`, `orchestration:callback`) for the workflow, and
@@ -115,6 +115,28 @@ The deployed demo runs without a resident Module 08 worker:
 * **Schedule**: `1-59/15 * * * 1-5` UTC (every 15 minutes on weekdays), chosen to stay inside a small n8n Cloud
   execution quota: about 2,100 runs a month. `1-59/5 * * * *` (the document's cadence) is about 8,900 a month. Change it
   on the Orchestration page or with `PUT /orchestration/schedules/{id}`.
+
+### Moving to another n8n Cloud account
+
+All ten WF08 workflows are plain files in `n8n/workflows/`, so a new n8n account is a re-import, not a rebuild:
+
+1. **Import** `aurum_wf08_01_market_monitoring.cloud.json` and `aurum_wf08_02_...` to `aurum_wf08_10_...` (n8n: *Import
+   from file*, or the n8n MCP server). In each *AURUM settings* node, replace `REPLACE_WITH_AURUM_SERVICE_TOKEN` and
+   `REPLACE_WITH_AURUM_WEBHOOK_TOKEN` with the service token and `N8N_WEBHOOK_AUTH_TOKEN`; `aurumApi` already points at
+   the hosted API. No n8n credentials are needed. Publish (activate) each workflow.
+2. **Point AURUM at the new instance**: on the Vercel project `aurum-api`, set `N8N_BASE_URL` to
+   `https://<instance>.app.n8n.cloud` and `N8N_WEBHOOK_BASE_URL` to `https://<instance>.app.n8n.cloud/webhook`, then
+   redeploy. The webhook paths are fixed in the files, so dispatches reach the new workflows straight away.
+3. **Re-link the workflow ids** (a signed-in administrator): on the Orchestration page pause each workflow, set its n8n
+   workflow id to the id in the new workflow's URL, and activate it again; or run `python -m aurum.cli orchestration
+   setup-wf08-XX --n8n-workflow-id <id>` on a machine with the database settings. Dispatch does not need the ids, but
+   WF08-08 uses them to name the AURUM workflow when n8n reports a crash, and the dashboard links to n8n with them.
+4. **Check**: send a dry run to `https://<instance>.app.n8n.cloud/webhook/aurum-wf08-09-health-watchdog` with the
+   `X-AURUM-Webhook-Token` header (it answers `{"accepted": true}`; a wrong token gets 401), then watch the next
+   scheduled WF08-01 run reach `COMPLETED` on the Orchestration page.
+
+Runs that were dispatched to the old instance after it stopped answering end as `DEAD_LETTERED`; nothing is retried
+against the new one.
 
 ## Tests
 

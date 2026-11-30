@@ -60,7 +60,8 @@ python -m aurum.cli orchestration worker          # or: docker compose -f docker
 Then verify the n8n connection end to end with the harmless test workflow before installing WF08-01: import
 `n8n/workflows/aurum_core_test_echo.json` (local n8n in Docker: [N8N_SETUP.md](N8N_SETUP.md)), activate it, and run
 `python -m aurum.cli orchestration test-run`. For n8n Cloud and the fully hosted set-up (Vercel + Supabase + n8n Cloud)
-see the *Install* section of [MODULE_08_WF08_01.md](MODULE_08_WF08_01.md).
+see the *Install* section of [MODULE_08_WF08_01.md](MODULE_08_WF08_01.md); its *Moving to another n8n Cloud account*
+part lists the steps to re-import all ten workflows on a new instance.
 
 ## Documents
 
