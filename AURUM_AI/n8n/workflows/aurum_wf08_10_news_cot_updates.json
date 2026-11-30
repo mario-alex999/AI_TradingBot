@@ -29,7 +29,7 @@
             {
               "id": "aurum-api",
               "name": "aurumApi",
-              "value": "https://aurum-api-tan.vercel.app/api/v1/orchestration",
+              "value": "https://aurum-api-nine.vercel.app/api/v1/orchestration",
               "type": "string"
             },
             {

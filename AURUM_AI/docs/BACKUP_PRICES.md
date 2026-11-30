@@ -56,7 +56,7 @@ Every candle and tick it writes has `source = "twelvedata"`. MT5 data has `sourc
 2. In Vercel, open the **aurum-api** project → Settings → Environment Variables and add `TWELVE_DATA_API_KEY` (mark it
    **Sensitive**, environment **Production**). Do not paste the key into chat, code or a commit.
 3. Redeploy aurum-api. The next worker pass after the PC goes offline starts the feed.
-4. Check it: `GET https://aurum-api-tan.vercel.app/api/v1/market/backup-prices`, or on any machine with the database
+4. Check it: `GET https://aurum-api-nine.vercel.app/api/v1/market/backup-prices`, or on any machine with the database
    settings, `python -m aurum.cli backup-prices status`. `python -m aurum.cli backup-prices run --force` runs one pass
    now (MT5 must still be offline and the market open).
 
