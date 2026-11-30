@@ -52,7 +52,7 @@ strings or numbers. The server converts them to `Decimal`, and outbound event pa
 | POST | `/approvals/notifications/read` | view (person) | `{id?}`. Without an id, marks all as read |
 | GET | `/approvals/audit` | view (`approvals:audit` sees everything) | `?limit=&entityType=&approvalId=&actor=` |
 | GET | `/approvals/events` | view | Outbox events. `?after=<sequence>&limit=&type=` → `{items, lastSequence}` |
-| GET | `/approvals/events/stream` | view | Server-sent events, one outbox envelope per message, with a keep-alive comment every 15 s. Resume with `?after=` |
+| GET | `/approvals/events/stream` | view | Server-sent events, one outbox envelope per message, with a keep-alive comment every 15 s. Resume with `?after=` or the `Last-Event-ID` header the browser sends on reconnect. On serverless hosting the stream ends itself after `SSE_MAX_SECONDS` (25 s on Vercel) and asks the browser to reconnect after 20 s |
 | POST | `/approvals/events/inbound` | `events:publish` (service) | Event envelope. See [EVENT_CONTRACTS.md](EVENT_CONTRACTS.md). Never approves |
 | GET | `/approvals/execution/queue` | `execution:read` (service) | Module 09 pulls pending execution requests and marks them picked up |
 | POST | `/approvals/execution/results` | `execution:report` (service) | Module 09 reports `{eventId, executionRequestId, status, brokerTicket?, positionId?, filledVolume?, fillPrice?, message?}`. `status` is one of accepted, rejected, submitted, filled, partial, failed |

@@ -56,6 +56,20 @@ Never put passwords, database URLs or API keys in `VITE_*` variables: they are c
 * Deep links (`/approvals/123`) work: every non-`/api/` path falls back to `index.html`.
 * The backend's sign-in rate limit is per client address. Behind the proxy, requests arrive from Vercel's addresses, so
   many people signing in at the same moment can share one limit (10/min). Fine for a small team.
-* Live quote streaming goes through an Edge Function, which Vercel may cut after a few minutes; the app reconnects
-  automatically.
+* Live streams (quotes, approval updates, orchestration events) end themselves after `SSE_MAX_SECONDS` on the API
+  (default 25 s on Vercel, unlimited elsewhere) and the browser reconnects 20 s later, resuming from the last event it
+  received. Before this, each stream ran into Vercel's 60 s limit: a timeout error and a full minute of function time for
+  every open dashboard tab. The pages also poll, so a gap between connections only delays an update.
 * The backend PC must stay on (and logged in, for the MT5 terminals) for the deployed site to show live data.
+
+## Deploying from a fork
+
+The hosted projects can deploy from a fork of the repository (Vercel's GitHub app installed on the fork). Merges land in
+the original repository, so the fork has to follow it:
+
+* `.github/workflows/sync-fork.yml` does this. In the fork it merges the deploy branch (`claude/aurum-frontend-foundation`)
+  from the original every 10 minutes, and Vercel deploys each push. In the original repository it does nothing.
+* Once, in the fork: click **Sync fork** so the workflow file arrives, then open the **Actions** tab and enable workflows.
+  **Run workflow** on *Sync fork from upstream* syncs at once.
+* GitHub's own token may not change workflow files, so a merge that edits `.github/workflows` needs one manual **Sync fork**;
+  the job fails visibly in that case.

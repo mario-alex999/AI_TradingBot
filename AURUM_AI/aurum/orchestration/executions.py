@@ -416,14 +416,15 @@ class ExecutionMixin:
         n8n_exec = pick(body, "n8n_execution_id")
         stored = {"status": status, "attempt": attempt, "workflow_version": version_label, "output": output,
                   "error": error or None, "n8n_execution_id": n8n_exec, "signed": signed}
+        key = callback_key(eid, cb_id)
         with self.repo.write() as s:
-            dup = s.get(OrchExecutionCallback, cb_id)
+            dup = s.get(OrchExecutionCallback, key)
             if dup is not None:
                 self.count("callbacks_duplicate")
                 return 200, {"duplicate": True, "callback_id": cb_id, "outcome": dup.outcome, "status": dup.new_status}
 
             def record(outcome: str, detail: str | None, prev: str | None = None, new: str | None = None) -> None:
-                s.add(OrchExecutionCallback(callback_id=cb_id, execution_id=eid, workflow_id=wid, kind=status,
+                s.add(OrchExecutionCallback(callback_id=key, execution_id=eid, workflow_id=wid, kind=status,
                                             attempt=attempt, received_at=now, sent_at=sent_at, outcome=outcome, detail=detail,
                                             previous_status=prev, new_status=new, payload=stored))
                 s.flush()
@@ -730,11 +731,27 @@ class ExecutionMixin:
                                   "outcome": a.outcome, "http_status": a.http_status, "latency_ms": a.latency_ms,
                                   "error_category": a.error_category, "error_message": a.error_message, "manual": a.manual}
                                  for a in attempts],
-                    "callbacks": [{"callback_id": c.callback_id, "kind": c.kind, "attempt": c.attempt,
+                    "callbacks": [{"callback_id": callback_label(c.callback_id, c.execution_id), "kind": c.kind, "attempt": c.attempt,
                                    "received_at": utc(c.received_at), "sent_at": utc(c.sent_at), "outcome": c.outcome,
                                    "detail": c.detail, "previous_status": c.previous_status, "new_status": c.new_status}
                                   for c in callbacks],
                     "dead_letters": [self.dl_view(d) for d in dls]}
+
+
+def callback_key(execution_id: str, callback_id: str) -> str:
+    """The stored callback key: the sender's callback id scoped to the AURUM execution.
+
+    n8n builds callback ids from its own execution number (``<n8n execution id>-completed``). A new n8n instance numbers its
+    executions from 1 again, so an unscoped id can equal one an old instance already used, and the new callback would be
+    taken for a duplicate and dropped. Scoping it to the execution keeps exact replays recognised and nothing else."""
+    key = f"{execution_id}:{callback_id}"
+    return key if len(key) <= 64 else f"{execution_id}:{stable_hash(callback_id)[:63 - len(execution_id)]}"
+
+
+def callback_label(stored: str, execution_id: str) -> str:
+    """The callback id as the sender wrote it (keys stored before scoping are shown unchanged)."""
+    prefix = f"{execution_id}:"
+    return stored[len(prefix):] if stored.startswith(prefix) else stored
 
 
 class _Refused(Exception):

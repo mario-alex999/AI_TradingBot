@@ -51,6 +51,7 @@ from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from aurum.api.app import AppState, camelize
+from aurum.api import sse
 from aurum.api.routes.risk import RateLimiter, snake
 from aurum.api.security import require
 from aurum.approvals import intake
@@ -210,12 +211,14 @@ def build_routers(state: AppState, svc: Callable[[], ApprovalService]) -> tuple[
         """Server-sent events. Each message is one outbox event (camelCase envelope). A comment line every 15 s keeps
         proxies from closing the connection. The client reconnects with ?after=<last sequence> to resume."""
         service = svc()
+        after = sse.resume_after(request, after)
         start = service.repo.last_event_seq() if after is None else after
+        window = sse.Window()
 
         async def gen() -> Any:
             cursor, idle = start, 0
-            yield "retry: 3000\n\n"
-            while not await request.is_disconnected():
+            yield window.retry_line
+            while not window.expired() and not await request.is_disconnected():
                 batch = await asyncio.to_thread(service.repo.events, cursor, 100)
                 for e in batch:
                     cursor = e["sequence"]

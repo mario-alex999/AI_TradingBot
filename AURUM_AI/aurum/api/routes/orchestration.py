@@ -34,6 +34,7 @@ from fastapi import APIRouter, Body, Depends, Header, Query, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
 from aurum.api.app import AppState, camelize
+from aurum.api import sse
 from aurum.api.routes.risk import RateLimiter, snake
 from aurum.api.security import require
 from aurum.auth import roles as perm
@@ -295,16 +296,18 @@ def build_router(state: AppState, svc: Callable[[], Any]) -> APIRouter:
     async def stream(request: Request, who: Principal = View, after: int | None = Query(None, ge=0)) -> Any:
         """Server-sent events: new orchestration events as they are stored. Reconnect with ?after=<last id>."""
         service = svc()
+        after = sse.resume_after(request, after)
         try:
             first = await asyncio.to_thread(service.list_events, page_size=1)
         except OrchError as exc:
             return _err(exc, str(uuid.uuid4()))
         start = (first["items"][0]["sequence"] if first["items"] else 0) if after is None else after
+        window = sse.Window()
 
         async def gen() -> Any:
             cursor, idle = start, 0
-            yield "retry: 3000\n\n"
-            while not await request.is_disconnected():
+            yield window.retry_line
+            while not window.expired() and not await request.is_disconnected():
                 batch = (await asyncio.to_thread(service.list_events, after=cursor, page_size=100))["items"]
                 for e in batch:
                     cursor = e["sequence"]

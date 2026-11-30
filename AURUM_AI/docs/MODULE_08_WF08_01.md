@@ -138,6 +138,11 @@ All ten WF08 workflows are plain files in `n8n/workflows/`, so a new n8n account
 Runs that were dispatched to the old instance after it stopped answering end as `DEAD_LETTERED`; nothing is retried
 against the new one.
 
+A new instance numbers its executions from 1 again, so its callback ids (`<n8n execution id>-completed`) repeat ids the
+old instance sent. AURUM stores each callback id together with its AURUM execution id, so a repeated id from a different
+run is applied normally; only an exact replay for the same execution is recognised as a duplicate. (Before 30 Nov 2026
+the id was stored alone: after the move, completed runs were taken for duplicates and ended as `TIMED_OUT`.)
+
 ## Tests
 
 `tests/orchestration/test_wf08_01.py` (no n8n or MT5 needed): configuration defaults, preflight and the off switch,
