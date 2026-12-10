@@ -127,10 +127,20 @@ All ten WF08 workflows are plain files in `n8n/workflows/`, so a new n8n account
 2. **Point AURUM at the new instance**: on the Vercel project `aurum-api`, set `N8N_BASE_URL` to
    `https://<instance>.app.n8n.cloud` and `N8N_WEBHOOK_BASE_URL` to `https://<instance>.app.n8n.cloud/webhook`, then
    redeploy. The webhook paths are fixed in the files, so dispatches reach the new workflows straight away.
-3. **Re-link the workflow ids** (a signed-in administrator): on the Orchestration page pause each workflow, set its n8n
-   workflow id to the id in the new workflow's URL, and activate it again; or run `python -m aurum.cli orchestration
-   setup-wf08-XX --n8n-workflow-id <id>` on a machine with the database settings. Dispatch does not need the ids, but
-   WF08-08 uses them to name the AURUM workflow when n8n reports a crash, and the dashboard links to n8n with them.
+3. **Re-link the workflow ids**. The new id is the last part of each workflow's URL in n8n. The Orchestration page can
+   pause and resume a workflow but has no field for its n8n id, so use one of these:
+   * `python -m aurum.cli orchestration setup-wf08-XX --n8n-workflow-id <id>` on a machine with the database settings.
+     It pauses the workflow, sets the id and activates it again, skipping any step that is already done.
+   * The API, as a signed-in administrator (`ORCH_MANAGE`): `POST /api/v1/orchestration/workflows/{workflow_id}/state`
+     with `{"state": "PAUSED", "reason": "..."}`, then `PUT /api/v1/orchestration/workflows/{workflow_id}` with
+     `{"n8nWorkflowId": "<id>"}`, then the same `state` call with `"ACTIVE"`. Session cookies also need the
+     `X-CSRF-Token` header (from `GET /api/v1/auth/me`). An `ACTIVE` or `DEGRADED` workflow refuses a new id with 409
+     `WORKFLOW_ACTIVE`.
+
+   The registry keys are not all named after their WF08 number: the n8n *WF08-03 Trade Opportunity Processor* is
+   `wf08-03-risk-approval`, and *WF08-06 Approved Trade Handoff* is `wf08-04-execution-handoff`. Dispatch does not need
+   the ids, but WF08-08 uses them to name the AURUM workflow when n8n reports a crash, and the dashboard links to n8n
+   with them. A workflow shown as `DEGRADED` stays so until its recent runs succeed: a new id does not clear it.
 4. **Check**: send a dry run to `https://<instance>.app.n8n.cloud/webhook/aurum-wf08-09-health-watchdog` with the
    `X-AURUM-Webhook-Token` header (it answers `{"accepted": true}`; a wrong token gets 401), then watch the next
    scheduled WF08-01 run reach `COMPLETED` on the Orchestration page.
