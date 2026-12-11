@@ -71,5 +71,13 @@ the original repository, so the fork has to follow it:
   from the original every 10 minutes, and Vercel deploys each push. In the original repository it does nothing.
 * Once, in the fork: click **Sync fork** so the workflow file arrives, then open the **Actions** tab and enable workflows.
   **Run workflow** on *Sync fork from upstream* syncs at once.
-* GitHub's own token may not change workflow files, so a merge that edits `.github/workflows` needs one manual **Sync fork**;
-  the job fails visibly in that case.
+* GitHub's own token may not change workflow files. So that merges which edit `.github/workflows` sync on their own too,
+  give the job a token once, in the fork:
+  1. GitHub -> Settings -> Developer settings -> Fine-grained tokens -> **Generate new token**. Repository access: only the
+     fork. Repository permissions: **Contents: Read and write** and **Workflows: Read and write**. Pick the longest
+     expiry you are comfortable with and renew it before it runs out.
+  2. Fork -> Settings -> Secrets and variables -> Actions -> **New repository secret**, name `SYNC_TOKEN`, value the token.
+  Without `SYNC_TOKEN` the job uses GitHub's own token, and a merge that edits a workflow fails visibly and needs one
+  manual **Sync fork**.
+* GitHub turns scheduled workflows off after 60 days without activity in a public repository. If the original has no
+  merges for that long, re-enable *Sync fork from upstream* in the fork's Actions tab.
