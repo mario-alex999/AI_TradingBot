@@ -53,7 +53,9 @@ Errors: `INVALID_LOGIN`, `INVALID_SERVER`, `INVALID_PASSWORD` (422), `ACCOUNT_NO
 
 ## Phase 2: each person sees and is assessed on their own account
 
-Several linked accounts are never combined.
+Account pages cover one account at a time. The only combined views are `?login=all` on `/trades/open` and
+`/trades/history` and the end-of-day merge (`/trades/history/daily`, `/trades/history/merged`), all limited to the accounts
+in the caller's account scope; see [ACCOUNT_API.md](ACCOUNT_API.md), *Several accounts and the bot's overall history*.
 
 **Account pages** (`/account/summary`, `/account/accounts`, `/trades/open`, `/trades/history`, `/risk/overview`,
 `/performance/summary`) need a signed-in person or a service token (`approvals:view`) and cover one account:

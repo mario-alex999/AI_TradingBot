@@ -89,6 +89,46 @@ export interface Position {
   orderType?: string | null;
   expiresAt?: string | null;
   kind: 'position' | 'pending' | 'closed';
+  /** The MT5 account the row belongs to. */
+  account?: string | null;
+  /** The account's deposit currency (combined views only). */
+  currency?: string | null;
+}
+
+export interface MirroredAccount {
+  login: string;
+  currency: string | null;
+  environment: 'demo' | 'live' | null;
+  updatedAt: string | null;
+}
+
+export interface AccountList {
+  items: MirroredAccount[];
+  /** The account the pages use when none is chosen. */
+  current: string | null;
+  /** The account linked in this sign-in session. */
+  linked: string | null;
+}
+
+export interface DayTotals {
+  trades: number;
+  wins: number;
+  losses: number;
+  pnl: number;
+}
+
+export interface DailyHistoryDay {
+  day: string;
+  mergedAt: string | null;
+  accounts: (DayTotals & { login: string; currency: string | null })[];
+  /** One entry per deposit currency: amounts in different currencies are never added together. */
+  combined: (DayTotals & { currency: string | null; accounts: string[] })[];
+}
+
+export interface DailyHistory {
+  /** Trading days run midnight to midnight in this zone. */
+  timezone: string;
+  days: DailyHistoryDay[];
 }
 
 export interface PerformanceMetrics {
