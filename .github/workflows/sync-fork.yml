@@ -5,8 +5,11 @@
 # every 10 minutes (and on demand from the Actions tab); the push then triggers the Vercel deployments.
 #
 # It does nothing in the original repository. In a fork it needs Actions enabled once (fork -> Actions tab -> enable).
-# GitHub's own token cannot update workflow files, so a merge that changes .github/workflows still needs one manual
-# "Sync fork"; the job reports that case as a failure.
+#
+# Token: GitHub's own GITHUB_TOKEN may not change files under .github/workflows, so with it alone a merge that edits a
+# workflow fails here and needs a manual "Sync fork". Store a fine-grained personal access token for the fork, with
+# repository permissions "Contents: Read and write" and "Workflows: Read and write", as the fork's Actions secret
+# SYNC_TOKEN; the job then uses it and every merge syncs on its own.
 name: Sync fork from upstream
 
 on:
@@ -29,8 +32,19 @@ jobs:
     steps:
       - name: Merge the upstream deploy branch
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+          HAS_SYNC_TOKEN: ${{ secrets.SYNC_TOKEN != '' }}
           BRANCH: claude/aurum-frontend-foundation
         run: |
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch="$BRANCH" \
-            --jq '"\(.merge_type): \(.message)"'
+          if gh api -X POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch="$BRANCH" \
+              --jq '"\(.merge_type): \(.message)"'; then
+            exit 0
+          fi
+          if [ "$HAS_SYNC_TOKEN" != "true" ]; then
+            echo "::error::Sync failed. If upstream changed a file in .github/workflows, add the SYNC_TOKEN secret" \
+              "(see the comment at the top of this file) or click 'Sync fork' once on GitHub."
+          else
+            echo "::error::Sync failed with SYNC_TOKEN. Check that the token has not expired and has Contents and" \
+              "Workflows read/write on this fork, or that the fork has no commits of its own that conflict."
+          fi
+          exit 1
