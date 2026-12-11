@@ -31,7 +31,7 @@ Responses that describe candidates, analysis or evaluation carry a `disclaimer`.
 | GET | `/ai/bias/{symbol}`, `/ai/regime/{symbol}` | Calculated now |
 | GET | `/ai/setups/{symbol}` | Strategy scan; saves nothing |
 | GET | `/ai/trade-ideas` | Ideas, sizes marked as estimates |
-| GET | `/ai/strategies`, `/ai/providers`, `/ai/health` | Status |
+| GET | `/ai/strategies`, `/ai/providers`, `/ai/health` | Status. Each strategy lists its `family` |
 | GET / PUT | `/ai/config` | PUT is admin |
 | POST | `/ai/evaluation/run` | Admin. Background job |
 | GET | `/ai/evaluation/runs`, `/ai/evaluation/{id}` | Stored evaluations |

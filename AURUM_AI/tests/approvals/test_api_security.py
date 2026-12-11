@@ -154,7 +154,9 @@ def test_decisions_are_rate_limited_per_person(api, h):
     assert codes[30] == 429
 
 
-def test_event_stream_sends_outbox_events(api, h):
+def test_event_stream_sends_outbox_events(api, h, monkeypatch):
+    # The test client may hold the response until the stream ends, so give the stream an end (as on Vercel).
+    monkeypatch.setenv("SSE_MAX_SECONDS", "2")
     aid = h.ingest(1)["approval_id"]
     login(api)
     with api.stream("GET", "/api/v1/approvals/events/stream?after=0") as r:
@@ -164,5 +166,5 @@ def test_event_stream_sends_outbox_events(api, h):
             seen += chunk
             if "approval.requested" in seen:
                 break
-    assert "retry: 3000" in seen and "event: approval.requested" in seen and aid in seen
+    assert "retry: 20000" in seen and "event: approval.requested" in seen and aid in seen
     assert '"eventType"' in seen                         # camelCase envelope

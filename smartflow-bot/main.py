@@ -20,6 +20,8 @@ from bot import backtest as bt
 
 cfg = yaml.safe_load(open("config.yaml"))
 LB = tuple(cfg["cot"]["lookbacks_weeks"])
+# The COT extremes in config.yaml; analyze() fell back to its built-in 80/20 before, ignoring the config.
+EXTREMES = {"hi": cfg["cot"]["extreme_high"], "lo": cfg["cot"]["extreme_low"]}
 bias_fn = lambda r: cotm.bias(r, LB)
 
 
@@ -58,7 +60,7 @@ def cmd_demo():
     df = synthetic_ohlc(20000)
     cot_raw = cotm.synthetic_cot(400)
     weekly = df["close"].resample("W-TUE").last()
-    an = cotm.analyze(cot_raw, weekly.tz_localize(None) if weekly.index.tz else weekly, LB)
+    an = cotm.analyze(cot_raw, weekly.tz_localize(None) if weekly.index.tz else weekly, LB, **EXTREMES)
     store_cot(store, an, "SYNTHETIC")
     strat, _ = prepare(df, an)
     trades, eq = bt.run(strat, cfg, store, "SYNTH")
@@ -74,7 +76,7 @@ def load_real():
     cot_raw = cotm.fetch_cot(cfg["cot_market"], "2016-01-01")
     daily = load_ohlc(cfg["symbol"], "1d", "15y")["close"]
     weekly = daily.tz_convert(None).resample("W-TUE").last()
-    an = cotm.analyze(cot_raw, weekly, LB)
+    an = cotm.analyze(cot_raw, weekly, LB, **EXTREMES)
     return df, an, cot_raw.attrs.get("market", cfg["cot_market"])
 
 
@@ -85,7 +87,7 @@ def cmd_update_cot():
     store.insert_many("cot_reports", [{"market": market, "report_date": str(i.date()), **r.to_dict()}
                                       for i, r in cot_raw.iterrows()])
     daily = load_ohlc(cfg["symbol"], "1d", "15y")["close"].tz_convert(None).resample("W-TUE").last()
-    an = cotm.analyze(cot_raw, daily, LB)
+    an = cotm.analyze(cot_raw, daily, LB, **EXTREMES)
     store_cot(store, an, market)
     b, why = bias_fn(an.iloc[-1])
     print(f"{market} | report {an.index[-1].date()} | bias {b:+.2f}")

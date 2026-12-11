@@ -23,13 +23,17 @@ gates:
   # Pairs that move together count as one exposure in the account-risk and duplication checks.
   correlation_groups:
     - [EURUSD, GBPUSD]
-  # Example of a session filter: no Asian-session continuation on GBPUSD.
+  # Example of a session filter: no Asian-session continuation on GBPUSD. A filter meant for a family lists every
+  # template of that family (continuation: order_block_continuation, fair_value_gap_retracement, premium_discount_ote,
+  # bos_continuation); tests/decision/test_template_families.py checks it.
   session_filters:
     order_block_continuation:
       GBPUSD: [asian]
     fair_value_gap_retracement:
       GBPUSD: [asian]
     premium_discount_ote:
+      GBPUSD: [asian]
+    bos_continuation:
       GBPUSD: [asian]
 
 # Stops: never closer than min_stop_atr x ATR of the entry timeframe (0 = off). A structure stop inside that distance is

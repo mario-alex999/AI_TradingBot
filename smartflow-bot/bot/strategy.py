@@ -161,10 +161,10 @@ class SmartFlowStrategy:
         hist = d.iloc[max(0, i - 150):i]
         if direction > 0:
             cands = [x["level"] for x in lv if x["level"] > entry + risk * self.risk["min_rr"]] + [hist["high"].max()]
-            target = min(c for c in cands if c > entry) if any(c > entry for c in cands) else entry + 2 * risk
+            target = min(c for c in cands if c > entry) if any(c > entry for c in cands) else entry + self.risk["min_rr"] * risk
         else:
             cands = [x["level"] for x in lv if x["level"] < entry - risk * self.risk["min_rr"]] + [hist["low"].min()]
-            target = max(c for c in cands if c < entry) if any(c < entry for c in cands) else entry - 2 * risk
+            target = max(c for c in cands if c < entry) if any(c < entry for c in cands) else entry - self.risk["min_rr"] * risk
         rr = abs(target - entry) / risk
         if rr < self.risk["min_rr"]:
             return self._rej("rr_too_low")

@@ -3,16 +3,33 @@
 Every strategy is a deterministic function of closed candles, in `aurum/decision/candidates/setups.py`. None is proven
 profitable. Each is switched in `config/ai_engine.yaml`, and `ai strategies list` shows the current state.
 
-| Requested strategy | Template | Needs alignment | Enters on |
+| Requested strategy | Template | Family | Needs alignment | Enters on |
+|---|---|---|---|---|
+| Order Block Retest | `order_block_continuation` | continuation | Yes | A retest of an unmitigated block after a break |
+| Fair Value Gap Retracement | `fair_value_gap_retracement` | continuation | Yes | A pullback into an open gap |
+| Premium/Discount + OTE | `premium_discount_ote` | continuation | Yes | Price in the OTE zone on the right side of equilibrium |
+| BOS Continuation | `bos_continuation` | continuation | Yes | A pullback after a recent break of structure |
+| CHoCH Reversal | `choch_reversal` | reversal | No | A confirmed change of character |
+| Liquidity Sweep Reversal | `liquidity_sweep_reversal` | reversal | No | Rejection after a sweep of a pool |
+| (kept from the first specification) | `range_edge_rejection` | reversal | No | Rejection at a strong range edge |
+| Session-Based | `session_breakout` | breakout | No | M15 break of the Asian range in London or New York |
+
+**Families.** Every template belongs to one family (`FAMILIES` in `aurum/decision/config.py`), and its parameters must
+match what the family means. The config is refused at load, and `PUT /ai/config` answers 422, when they do not:
+
+| Family | `require_alignment` | In `selection.counter_trend_templates` | Each template sets its own |
 |---|---|---|---|
-| Liquidity Sweep Reversal | `liquidity_sweep_reversal` | No | Rejection after a sweep of a pool |
-| Order Block Retest | `order_block_continuation` | Yes | A retest of an unmitigated block after a break |
-| Fair Value Gap Retracement | `fair_value_gap_retracement` | Yes | A pullback into an open gap |
-| BOS Continuation | `bos_continuation` | Yes | A pullback after a recent break of structure |
-| CHoCH Reversal | `choch_reversal` | No | A confirmed change of character |
-| Session-Based | `session_breakout` | No | M15 break of the Asian range in London or New York |
-| Premium/Discount + OTE | `premium_discount_ote` | Yes | Price in the OTE zone on the right side of equilibrium |
-| (kept from the first specification) | `range_edge_rejection` | No | Rejection at a strong range edge |
+| continuation | true | no | `max_break_age_candles` (default 40; `bos_continuation` 12) |
+| reversal | false | yes | — |
+| breakout | false | no | `max_break_age_candles`, `sessions` |
+
+A session filter written for a family lists every template of that family: the GBPUSD Asian-session filter in
+`config/ai_engine.yaml` covers all four continuation templates (`bos_continuation` was missing until 11 Dec 2026).
+Until 11 Dec 2026 `fair_value_gap_retracement` and `premium_discount_ote` read `order_block_continuation`'s break age;
+each now has its own, with the same default (40), so results do not change. Within the reversal family, both
+`choch_reversal` and `liquidity_sweep_reversal` now enter on the most recently confirmed supporting zone (the sweep
+template took the last gap in its list, even when an order block was newer). The benchmark below predates these two
+changes.
 
 Each gives direction, entry zone, stop, one or two targets, expiry, an invalidation sentence and its sources. Stops and
 targets come from `candidates/levels.py`, using structure and ATR. They are never model output.

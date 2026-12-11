@@ -30,7 +30,7 @@ from .backtest.replay import ReplayResult, candidates_at, replay_symbol, select_
 from .selection import covered_by, one_per_idea
 from .candidates.setups import Candidate, Skip, generate
 from .candidates.sizing import suggest_volume
-from .config import DecisionConfig, load_decision_config, with_overrides
+from .config import FAMILY_OF, DecisionConfig, load_decision_config, with_overrides
 from .context import ContextBuilder, DecisionContext
 from .gates import GateResult, confidence_cap, first_failure, run_gates
 from .outcomes import label
@@ -473,7 +473,7 @@ class DecisionService:
         return [frontend_views.trade_idea(r, evidence[r["candidate_uid"]], self.repo.history(r["candidate_uid"])) for r in rows]
 
     def strategies(self) -> list[dict[str, Any]]:
-        return [{"id": name, "version": ENGINE_VERSION, "enabled": cfg["enabled"], "require_alignment": cfg["require_alignment"],
+        return [{"id": name, "family": FAMILY_OF[name], "version": ENGINE_VERSION, "enabled": cfg["enabled"], "require_alignment": cfg["require_alignment"],
                  "timeframes": cfg.get("timeframes") or self.cfg.entry_timeframes} for name, cfg in self.cfg.templates.items()]
 
     def config_view(self) -> dict[str, Any]:

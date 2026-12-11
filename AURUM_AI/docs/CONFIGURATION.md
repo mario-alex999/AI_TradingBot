@@ -22,7 +22,8 @@ hourly cap alone, and `/ai/providers` says so.
 
 ## config/ai_engine.yaml
 
-- `entry_timeframes`, `templates`: which strategies run, and where.
+- `entry_timeframes`, `templates`: which strategies run, and where. Each template's parameters must match its family
+  (continuation, reversal, breakout); see [STRATEGIES](STRATEGIES.md). A mismatch is refused when the config loads.
 - `bias`: timeframes, weights, `min_agreement`.
 - `regime`: which timeframes and volatility states define a regime.
 - `decision`: `min_grades`, `strong_grade`, `insufficient_after_missing`.
