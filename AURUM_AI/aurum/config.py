@@ -173,6 +173,10 @@ class Settings(BaseSettings):
     # Module 05 - decision engine
     decision_loop_interval_seconds: int = Field(300, ge=30)
 
+    # Several MT5 accounts: the end-of-day merge of every account's trades into the bot's overall history uses trading
+    # days that run midnight to midnight in this zone (IANA name, for example Etc/UTC or Europe/Athens for broker time).
+    history_day_timezone: str = "Etc/UTC"
+
     # Risk monitoring thresholds (percent of equity / counts). Unset = not configured. AURUM places no orders, so these
     # are monitored, not enforced on the broker: a breach raises a risk_limit notification.
     risk_max_per_trade_pct: float | None = Field(None, gt=0)

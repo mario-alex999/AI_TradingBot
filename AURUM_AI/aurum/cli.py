@@ -325,12 +325,22 @@ def stream_ticks(interval: float = typer.Option(1.0, "--interval", min=0.25, hel
 def sync_account(days: int = typer.Option(90, "--days", min=1, help="Deal history to read, in days"),
                  loop: bool = typer.Option(False, "--loop", help="Keep the mirror fresh: sync every --interval seconds "
                                                                  "until Ctrl+C. MT5 errors are logged and retried."),
-                 interval: int = typer.Option(60, "--interval", min=10, help="Seconds between syncs with --loop")) -> None:
+                 interval: int = typer.Option(60, "--interval", min=10, help="Seconds between syncs with --loop"),
+                 terminal: Optional[str] = typer.Option(None, "--terminal", help="terminal64.exe of the MT5 terminal to "
+                                                        "read (one terminal per account); default MT5_TERMINAL_PATH"),
+                 portable: bool = typer.Option(False, "--portable", help="Start that terminal in portable mode (a copy "
+                                                                         "made with mt5-slots setup)")) -> None:
     """Mirror the DEMO account: a balance/equity snapshot plus positions rebuilt from the deal history.
-    Read-only (account_info + history_deals_get). Feeds /account, /trades, /risk and /performance."""
+    Read-only (account_info + history_deals_get). Feeds /account, /trades, /risk and /performance.
+
+    Several accounts: log each one in to its own MT5 terminal and run one sync per terminal, for example
+    ``sync-account --loop --terminal "C:\\AURUM\\mt5\\slot2\\terminal64.exe" --portable``. Each account's rows are
+    kept apart by its account number."""
     from aurum.account.recorder import AccountRecorder
     from aurum.gateways.mt5_gateway import MT5Error
     s = _settings()
+    if terminal or portable:
+        s = s.model_copy(update={"mt5_terminal_path": terminal or s.mt5_terminal_path, "mt5_portable": portable or s.mt5_portable})
     repo = _repo(s)
     recorder = AccountRecorder(repo.engine)
 
@@ -362,6 +372,29 @@ def sync_account(days: int = typer.Option(90, "--days", min=1, help="Deal histor
                 time.sleep(interval)
     except KeyboardInterrupt:
         console.print("Stopped by user.")
+
+
+@app.command("merge-history")
+def merge_history(day: Optional[str] = typer.Option(None, "--day", help="Trading day YYYY-MM-DD; default: the last "
+                                                                        "finished days"),
+                  days: int = typer.Option(3, "--days", min=1, max=366, help="Without --day: how many finished days")) -> None:
+    """Merge every MT5 account's closed trades of finished trading days into the bot's overall trade history (each
+    trade keeps its account). The Module 08 worker does this by itself every hour; run it by hand to backfill."""
+    from datetime import date as _date
+
+    from aurum.account.history import BotHistory
+    s = _settings()
+    try:
+        bh = BotHistory(_repo(s).engine, s)
+        res = [bh.merge_day(_date.fromisoformat(day))] if day else bh.merge_recent(days=days)["merged"]
+    except ValueError as exc:
+        _fail(str(exc))
+    t = Table(title=f"Trade history merged · trading days in {bh.zone_name}", numeric=("Accounts", "Trades"))
+    for c in ("Day", "Accounts", "Trades"):
+        t.add_column(c)
+    for r in res:
+        t.add_row(r["day"], str(r["accounts"]), str(r["trades"]))
+    console.print(t)
 
 
 def _print_summary(summary) -> None:

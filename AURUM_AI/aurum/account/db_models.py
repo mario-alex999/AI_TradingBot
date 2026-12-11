@@ -1,9 +1,9 @@
 """Tables for the account mirror. ``sql/migrations/0005_account_trading.sql`` is the PostgreSQL equivalent."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Float, Index, Integer, String, Text
+from sqlalchemy import BigInteger, Date, Float, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from aurum.database.models import Base, BigIntPK, UTCDateTime, utcnow
@@ -102,3 +102,49 @@ class AccountOrder(Base):
     magic: Mapped[int | None] = mapped_column(BigInteger)
     comment: Mapped[str | None] = mapped_column(Text)
     synced_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
+
+
+class BotTradeHistory(Base):
+    """The bot's overall trade history: every closed trade of every mirrored account, copied here by the end-of-day
+    merge (``aurum.account.history``). Each row keeps the account it came from. Migration ``0017``."""
+    __tablename__ = "bot_trade_history"
+    login: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    trade_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    trading_day: Mapped[date] = mapped_column(Date, nullable=False)          # close day in HISTORY_DAY_TIMEZONE
+    symbol: Mapped[str] = mapped_column(String(64), nullable=False)
+    side: Mapped[str] = mapped_column(String(4), nullable=False)
+    volume: Mapped[float] = mapped_column(Float, nullable=False)
+    open_time: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    open_price: Mapped[float] = mapped_column(Float, nullable=False)
+    close_time: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    close_price: Mapped[float | None] = mapped_column(Float)
+    stop_loss: Mapped[float | None] = mapped_column(Float)
+    take_profit: Mapped[float | None] = mapped_column(Float)
+    pnl: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    currency: Mapped[str | None] = mapped_column(String(16))                 # the account's deposit currency
+    strategy: Mapped[str | None] = mapped_column(String(128))
+    merged_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
+    __table_args__ = (Index("ix_bot_trade_history_day", "trading_day"),)
+
+
+class BotHistoryDay(Base):
+    """One account's totals for one merged trading day."""
+    __tablename__ = "bot_history_days"
+    trading_day: Mapped[date] = mapped_column(Date, primary_key=True)
+    login: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    currency: Mapped[str | None] = mapped_column(String(16))
+    trades: Mapped[int] = mapped_column(Integer, nullable=False)
+    wins: Mapped[int] = mapped_column(Integer, nullable=False)
+    losses: Mapped[int] = mapped_column(Integer, nullable=False)
+    pnl: Mapped[float] = mapped_column(Float, nullable=False)
+    merged_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
+
+
+class BotHistoryMerge(Base):
+    """Marks a trading day as merged (also days without trades), so the scheduled merge knows what is done."""
+    __tablename__ = "bot_history_merges"
+    trading_day: Mapped[date] = mapped_column(Date, primary_key=True)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    accounts: Mapped[int] = mapped_column(Integer, nullable=False)
+    trades: Mapped[int] = mapped_column(Integer, nullable=False)
+    merged_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)

@@ -17,7 +17,15 @@ import {
 } from '@/services/cotService';
 import type { CotReportType } from '@/types/cot';
 import { getMarketStructure, getOverlays, getSignals } from '@/services/analysisService';
-import { getAccountSummary, getOpenTrades, getPerformance, getTradeHistory, type PerformanceFilters } from '@/services/tradingService';
+import {
+  getAccounts,
+  getAccountSummary,
+  getDailyHistory,
+  getOpenTrades,
+  getPerformance,
+  getTradeHistory,
+  type PerformanceFilters,
+} from '@/services/tradingService';
 import { getAgentStatus, getLearningLineage, getNotifications } from '@/services/systemService';
 import type { Capability } from '@/types/system';
 import {
@@ -209,14 +217,25 @@ export function useAccountSummary() {
   return useQuery({ queryKey: ['account', mock], queryFn: ({ signal }) => getAccountSummary({ mock, signal }) });
 }
 
-export function useOpenTrades() {
+/** `login`: an MT5 account number, `'all'` for every account, or undefined for the default account. */
+export function useOpenTrades(login?: string) {
   const mock = useMock();
-  return useQuery({ queryKey: ['trades-open', mock], queryFn: ({ signal }) => getOpenTrades({ mock, signal }) });
+  return useQuery({ queryKey: ['trades-open', mock, login], queryFn: ({ signal }) => getOpenTrades({ mock, signal }, login) });
 }
 
-export function useTradeHistory() {
+export function useTradeHistory(login?: string) {
   const mock = useMock();
-  return useQuery({ queryKey: ['trades-history', mock], queryFn: ({ signal }) => getTradeHistory({ mock, signal }) });
+  return useQuery({ queryKey: ['trades-history', mock, login], queryFn: ({ signal }) => getTradeHistory({ mock, signal }, login) });
+}
+
+export function useAccounts() {
+  const mock = useMock();
+  return useQuery({ queryKey: ['accounts', mock], queryFn: ({ signal }) => getAccounts({ mock, signal }) });
+}
+
+export function useDailyHistory(enabled = true) {
+  const mock = useMock();
+  return useQuery({ queryKey: ['trades-history-daily', mock], queryFn: ({ signal }) => getDailyHistory({ mock, signal }), enabled });
 }
 
 export function usePerformance(kind: 'live' | 'backtest', filters: PerformanceFilters = {}) {

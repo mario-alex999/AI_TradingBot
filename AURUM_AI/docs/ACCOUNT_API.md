@@ -45,15 +45,19 @@ Tables: `account_snapshots`, `account_deals`, `trade_records`. PostgreSQL gets t
 
 The account routes below need a signed-in person or a service token with `approvals:view`, and each covers **one** MT5
 account: `?login=` (if the caller may see it), else the account linked in this sign-in session, else the first account
-in the person's scope, else the account synced most recently. Accounts are never combined. See
-[MT5_ACCOUNT_LINK.md](MT5_ACCOUNT_LINK.md), *Phase 2*.
+in the person's scope, else the account synced most recently. See [MT5_ACCOUNT_LINK.md](MT5_ACCOUNT_LINK.md), *Phase 2*.
+`?login=all` on `/trades/open` and `/trades/history` combines every account the caller may see instead (see *Several
+accounts and the bot's overall history* below); summary, risk and performance always cover one account.
 
 | Endpoint | Returns |
 | --- | --- |
 | `GET /account/accounts` | The accounts the caller may see, the one used by default (`current`) and the one linked in this session (`linked`). |
 | `GET /account/summary` | Latest snapshot of the account: `login`, balance, equity, free margin, margin level, open positions, pending approvals. Returns `null` before the first sync. |
 | `GET /trades/open` | Open positions. `currentPrice` and `floatingPnl` come from the latest stored tick, only while it is fresh (≤ 2 min old); otherwise they are `null`. Floating P/L = price move × tick value ÷ tick size × volume, plus commission and swap charged so far. |
-| `GET /trades/history?limit=` | Closed positions, newest first, with net realised P/L (profit + swap + commission + fee). |
+| `GET /trades/history?limit=` | Closed positions, newest first, with net realised P/L (profit + swap + commission + fee). Every row carries `account`. |
+| `GET /trades/open?login=all`, `GET /trades/history?login=all` | Live combined view: the same rows for every account the caller may see, each tagged with `account` and the account's `currency`. |
+| `GET /trades/history/daily?from=&to=&limit=` | The end-of-day merge, newest day first: `{timezone, days: [{day, mergedAt, accounts: [{login, currency, trades, wins, losses, pnl}], combined: [{currency, accounts, trades, wins, losses, pnl}]}]}`. Only accounts the caller may see are listed and counted. |
+| `GET /trades/history/merged?from=&to=&login=&limit=` | Trades of the merged history, newest first, each tagged with `account`, `currency` and its trading `day`. |
 | `GET /risk/overview` | Daily, weekly and max drawdown from equity snapshots. Open risk to each position's stop loss. Exposure as notional % of equity. Configured limits. |
 | `GET /performance/summary?from=&to=&strategy=&instrument=&session=` | Closed-trade metrics, equity curve, monthly returns, and P/L by instrument, session and strategy. Returns `null` when no closed trade matches. |
 | `GET /agents/status` | One entry per agent, with status taken from that module's latest stored run. |
@@ -114,6 +118,39 @@ Sources:
 - Breached risk limits.
 
 `read` is always `false`; the frontend keeps read state locally.
+
+## Several accounts and the bot's overall history
+
+Every account keeps its own history: rows are keyed by the account number (`login`), so the same ticket number on two
+accounts stays two trades. To mirror several accounts from the PC, log each one in to **its own MT5 terminal** (a second
+MT5 installation, or a copy made with `mt5-slots setup` that no person links to) and run one sync per terminal:
+
+```bash
+python -m aurum.cli stream-ticks                                   # quotes + the account of the main terminal
+python -m aurum.cli sync-account --loop --terminal "C:\AURUM\mt5\bot2\terminal64.exe" --portable   # second account
+```
+
+**End-of-day merge.** Once a trading day is over, every account's trades closed that day are copied into the bot's
+overall history (`bot_trade_history`), each row keeping its account and the account's deposit currency, and per-account
+day totals are stored (`bot_history_days`). `bot_history_merges` marks the day as merged, also when it had no trades.
+
+- Runs by itself as the Module 08 worker step `history_merge` (also through `POST /orchestration/worker/tick`): as
+  soon as yesterday is not merged yet, then hourly. Each run re-merges the last three finished days, replacing their
+  rows, so a trade synced late still lands in its day. Today is never merged; it is in the live views.
+- By hand, for example to backfill: `python -m aurum.cli merge-history --days 30` or `merge-history --day 2026-03-02`.
+- A trading day runs midnight to midnight in `HISTORY_DAY_TIMEZONE` (default `Etc/UTC`; for broker time use the broker's
+  zone, for example `Europe/Athens`).
+- Combined totals are given **per deposit currency**: amounts in different currencies are never added together.
+- Tables come from `sql/migrations/0017_bot_trade_history.sql` (PostgreSQL; the serverless API applies it on its next
+  cold start) or `init-db` (SQLite).
+
+**Dashboard.** Trade Management has an **MT5 account** picker (your default account, each account you may see, and
+*All accounts (combined)* when there are two or more; the combined tables add an Account column) and a **Daily merged
+history** tab: one row per account per merged day plus the combined total per currency.
+
+**Tests.** `tests/test_bot_history.py` (merge, re-merge, time zone, per-currency totals, account scoping, API, worker
+step) and `aurum-frontend/src/test/multiAccount.test.tsx` (account picker, combined history, daily tab, nothing invented
+in the demo workspace).
 
 ## Risk limits (`.env`)
 

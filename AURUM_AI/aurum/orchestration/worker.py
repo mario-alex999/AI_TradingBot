@@ -12,6 +12,10 @@ Each tick (default every 10 s):
 Step ``signal_outcomes`` (every 5 minutes): Module 05's outcome labelling - whether each AI signal reached its entry
 and then its target or stop, from stored M5 candles. Hypothetical results for the AI Signals page; nothing is traded.
 
+Step ``history_merge`` (hourly, and as soon as yesterday is not merged yet): the end-of-day merge of every MT5
+account's closed trades into the bot's overall trade history (aurum/account/history.py). It re-merges the last three
+finished days so trades synced late are included. Reads stored rows only; MT5 is never contacted.
+
 Optional step ``backup_prices``: the cloud backup price feed (aurum/collectors/backup_prices.py), only when
 TWELVE_DATA_API_KEY is set. It fetches nothing while the MT5 PC is sending prices.
 
@@ -48,6 +52,8 @@ class Worker:
             steps.insert(0, ("approval_expiry", self._approval_expiry))      # before the bridge, so its events go out now
         if self._outcomes_due():
             steps.append(("signal_outcomes", self._signal_outcomes))        # what each AI signal did in the market
+        if self._history_merge_due():
+            steps.append(("history_merge", self._history_merge))           # each account's day -> the bot's history
         st = self.svc.settings
         if getattr(st, "backup_prices_enabled", False) and getattr(st, "twelve_data_api_key", None) is not None:
             steps.insert(0, ("backup_prices", self._backup_prices))         # before schedules, so WF08-01 sees the candles
@@ -82,6 +88,20 @@ class Worker:
         target or the stop? Hypothetical (AURUM places no trades); read from stored M5 candles."""
         from aurum.decision.service import DecisionService
         return DecisionService(self.svc.settings, self.svc.repo.engine).update_outcomes()
+
+    def _history(self) -> Any:
+        from aurum.account.history import BotHistory
+        return BotHistory(self.svc.repo.engine, self.svc.settings)
+
+    def _history_merge_due(self) -> bool:
+        try:
+            return self._history().merge_due(self.svc.now())
+        except Exception:  # noqa: BLE001 - tables not migrated yet or a bad HISTORY_DAY_TIMEZONE: the step reports it
+            log.warning("History merge check failed", exc_info=True)
+            return False
+
+    def _history_merge(self) -> dict[str, Any]:
+        return self._history().merge_recent(self.svc.now())
 
     def _backup_prices(self) -> dict[str, Any]:
         from aurum.collectors.backup_prices import feed_from_settings
