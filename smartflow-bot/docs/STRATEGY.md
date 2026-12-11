@@ -13,7 +13,8 @@
 
 **Rule 1 — The extreme setup (your "look into it" condition).**
 Commercials index ≥ 80 **and** large-spec index ≤ 20 → bullish bias. Mirror → bearish. The more
-look-backs agree (1/3, 2/3, 3/3), the stronger the bias.
+look-backs agree (1/3, 2/3, 3/3), the stronger the bias. The 80/20 thresholds are `cot.extreme_high` and
+`cot.extreme_low` in `config.yaml`.
 
 **Rule 2 — Street money (who is actually making money).**
 For each group: weekly P&L ≈ `net_position(t−1) × Δprice(t)`; summed over 52 weeks.

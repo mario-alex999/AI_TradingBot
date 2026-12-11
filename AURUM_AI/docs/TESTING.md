@@ -18,6 +18,7 @@ Tests use fake model clients and SQLite, and make no network or LLM call. Two te
 | File | Covers |
 |---|---|
 | `tests/decision/test_decision_rules.py` | Templates, levels, sizing, scoring, gates, lifecycle, regime, bias, decisions |
+| `tests/decision/test_template_families.py` | Each template's parameters match its family; session filters cover a whole family |
 | `tests/decision/test_decision_ai_reviewer.py` | Request shape, can-only-lower rule, budget, retries, injection, unsupported claims, providers |
 | `tests/decision/test_decision_outcomes_backtest.py` | Outcome labels, replay, costs, metrics, look-ahead |
 | `tests/decision/test_decision_service_api.py` | Service, API, CLI, approvals, notifications, safety scan |

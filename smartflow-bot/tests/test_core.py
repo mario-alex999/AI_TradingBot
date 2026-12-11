@@ -30,3 +30,10 @@ def test_cot_index_range_and_extremes():
     assert idx.between(0, 100).all()
     b, why = cot.bias(an.iloc[-1])
     assert -1 <= b <= 1 and isinstance(why, list)
+
+
+def test_cot_extremes_follow_the_thresholds_given():
+    raw = cot.synthetic_cot(300)
+    unreachable = cot.analyze(raw, hi=101, lo=-1)
+    assert unreachable["extreme_bull_count"].sum() == 0 and unreachable["extreme_bear_count"].sum() == 0
+    assert cot.analyze(raw, hi=50, lo=50)[["extreme_bull_count", "extreme_bear_count"]].to_numpy().sum() > 0

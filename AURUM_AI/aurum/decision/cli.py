@@ -136,9 +136,9 @@ def ai_setups(symbol: str = typer.Option(..., "--symbol")) -> None:
 def ai_strategies() -> None:
     """List the strategy detectors."""
     t = Table(title="Strategies")
-    t.add_column("Id"), t.add_column("Enabled"), t.add_column("Timeframes")
+    t.add_column("Id"), t.add_column("Family"), t.add_column("Enabled"), t.add_column("Timeframes")
     for s in _service().strategies():
-        t.add_row(s["id"], str(s["enabled"]), ",".join(s["timeframes"]))
+        t.add_row(s["id"], s["family"], str(s["enabled"]), ",".join(s["timeframes"]))
     console.print(t)
 
 

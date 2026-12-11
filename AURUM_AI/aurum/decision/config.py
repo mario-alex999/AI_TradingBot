@@ -20,8 +20,9 @@ DEFAULTS: dict[str, Any] = {
     "templates": {
         "order_block_continuation": {"enabled": True, "require_alignment": True, "expiry_candles": 12,
                                      "max_break_age_candles": 40},
-        "fair_value_gap_retracement": {"enabled": True, "require_alignment": True, "expiry_candles": 10, "max_distance_atr": 1.0},
-        "premium_discount_ote": {"enabled": True, "require_alignment": True, "expiry_candles": 10},
+        "fair_value_gap_retracement": {"enabled": True, "require_alignment": True, "expiry_candles": 10, "max_break_age_candles": 40,
+                                       "max_distance_atr": 1.0},
+        "premium_discount_ote": {"enabled": True, "require_alignment": True, "expiry_candles": 10, "max_break_age_candles": 40},
         "bos_continuation": {"enabled": True, "require_alignment": True, "expiry_candles": 8, "max_break_age_candles": 12,
                              "retest_zone_atr": 0.25, "stop_atr": 1.0},
         "choch_reversal": {"enabled": True, "require_alignment": False, "expiry_candles": 8, "max_choch_age_candles": 16},
@@ -78,8 +79,48 @@ DEFAULTS: dict[str, Any] = {
 }
 
 
+# Each template belongs to one family, and its parameters must match what the family means:
+# * continuation: trades with the higher timeframes after a recent displacement BOS, so it requires alignment and has its
+#   own ``max_break_age_candles``.
+# * reversal: trades a turn, so it does not require alignment and is a counter-trend template in ``selection``.
+# * breakout: the session breakout follows the break out of the Asian range; it neither requires alignment nor counts
+#   as counter-trend.
+FAMILIES: dict[str, tuple[str, ...]] = {
+    "continuation": ("order_block_continuation", "fair_value_gap_retracement", "premium_discount_ote", "bos_continuation"),
+    "reversal": ("choch_reversal", "liquidity_sweep_reversal", "range_edge_rejection"),
+    "breakout": ("session_breakout",),
+}
+FAMILY_OF: dict[str, str] = {t: f for f, names in FAMILIES.items() for t in names}
+FAMILY_RULES: dict[str, dict[str, Any]] = {
+    "continuation": {"require_alignment": True, "counter_trend": False, "keys": ("max_break_age_candles",)},
+    "reversal": {"require_alignment": False, "counter_trend": True, "keys": ()},
+    "breakout": {"require_alignment": False, "counter_trend": False, "keys": ("max_break_age_candles", "sessions")},
+}
+
+
 class DecisionConfigError(ValueError):
     pass
+
+
+def family_problems(data: dict[str, Any]) -> list[str]:
+    """Where a template's parameters do not match its family (empty when everything is aligned)."""
+    problems: list[str] = []
+    if set(FAMILY_OF) != set(data["templates"]):
+        problems.append(f"templates and families differ: {sorted(set(FAMILY_OF) ^ set(data['templates']))}")
+    counter = set(data["selection"]["counter_trend_templates"])
+    for name, t in data["templates"].items():
+        family = FAMILY_OF.get(name)
+        if family is None:
+            continue
+        rules = FAMILY_RULES[family]
+        if t["require_alignment"] != rules["require_alignment"]:
+            problems.append(f"templates.{name}.require_alignment must be {str(rules['require_alignment']).lower()} for a {family} template")
+        if (name in counter) != rules["counter_trend"]:
+            problems.append(f"selection.counter_trend_templates must {'include' if rules['counter_trend'] else 'not include'} "
+                            f"{name} ({family})")
+        problems += [f"templates.{name}.{k} is missing; every {family} template sets its own" for k in rules["keys"] if k not in t]
+    problems += [f"selection.counter_trend_templates names an unknown template: {n}" for n in sorted(counter - set(FAMILY_OF))]
+    return problems
 
 
 def _merge(base: dict[str, Any], over: dict[str, Any], path: str = "") -> dict[str, Any]:
@@ -121,6 +162,9 @@ def build_config(overrides: dict[str, Any] | None = None) -> DecisionConfig:
         raise DecisionConfigError("gates.min_rr must be positive")
     if sum(data["score"]["weights"].values()) != 100.0:
         raise DecisionConfigError("score.weights must add up to 100")
+    problems = family_problems(data)
+    if problems:
+        raise DecisionConfigError("Template parameters do not match their family: " + "; ".join(problems))
     fingerprint = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
     return DecisionConfig(data, fingerprint)
 

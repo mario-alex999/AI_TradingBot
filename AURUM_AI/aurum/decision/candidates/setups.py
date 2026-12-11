@@ -1,4 +1,4 @@
-"""The four setup templates. Each is a small rule set over Module 03/04 findings and cites what it used.
+"""The eight setup templates, in three families (continuation, reversal, breakout; see ``FAMILIES`` in decision/config.py). Each is a small rule set over Module 03/04 findings and cites what it used.
 
 ``generate`` also returns why each template produced nothing, so "no setup" is an explanation rather than a blank.
 Only findings confirmed by ``as_of`` are used: Module 03 is point-in-time, and every time filter below is a second guard.
@@ -154,7 +154,7 @@ def fair_value_gap_retracement(ctx: DecisionContext, a: Any, cfg: DecisionConfig
     if direction is None:
         return f"Higher-timeframe consensus is {ctx.consensus}, not directional."
     bias = BIAS[direction]
-    bos = _recent_displacement_bos(a, bias, cfg.template("order_block_continuation")["max_break_age_candles"])
+    bos = _recent_displacement_bos(a, bias, t["max_break_age_candles"])
     if bos is None:
         return f"No recent confirmed {bias} BOS with displacement."
     near = []
@@ -179,7 +179,7 @@ def premium_discount_ote(ctx: DecisionContext, a: Any, cfg: DecisionConfig) -> C
     if direction is None:
         return f"Higher-timeframe consensus is {ctx.consensus}, not directional."
     bias = BIAS[direction]
-    bos = _recent_displacement_bos(a, bias, cfg.template("order_block_continuation")["max_break_age_candles"])
+    bos = _recent_displacement_bos(a, bias, t["max_break_age_candles"])
     if bos is None:
         return f"No recent confirmed {bias} BOS with displacement."
     ote, leg = a.ote, a.premium_discount
@@ -299,7 +299,8 @@ def liquidity_sweep_reversal(ctx: DecisionContext, a: Any, cfg: DecisionConfig) 
                   for g in a.fair_value_gaps if g.direction == bias and g.state in ACTIVE_GAP and sweep["at"] <= g.detected_at <= ctx.as_of]
         if not zones:
             continue
-        low, high, zone_id, kind, source_time, confirmed = zones[-1]
+        # The most recently confirmed zone, as in choch_reversal (the list holds order blocks first, then gaps).
+        low, high, zone_id, kind, source_time, confirmed = max(zones, key=lambda z: z[5])
         return _build(ctx, cfg, a, "liquidity_sweep_reversal", direction, f"{sweep['id']}:{zone_id}", low, high, sweep["extreme"],
                       t["expiry_candles"], [_source(sweep["module"], sweep["id"], f"sweep of {sweep['kind']}", None, sweep["at"]),
                                             _source("module_03", None, "CHoCH", choch.break_candle_time, choch.confirmed_at),

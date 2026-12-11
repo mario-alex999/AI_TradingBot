@@ -18,7 +18,7 @@ from aurum.database.connection import engine_from_settings, init_database, sessi
 from aurum.mt5link import connector, terminals
 from aurum.mt5link.db_models import Mt5Connection
 from aurum.mt5link.service import Mt5LinkService
-from conftest import Account, FakeMT5
+from module01_helpers import Account, FakeMT5
 
 PASSWORD = "correct-horse-battery-1"
 BROKER_PW = "Br0ker!Secret#42"
