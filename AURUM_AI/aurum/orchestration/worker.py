@@ -23,6 +23,9 @@ Optional step ``broker_feed``: the cloud broker feed (aurum/collectors/broker_fe
 MARKET_DATA_BACKEND=metaapi with METAAPI_TOKEN and METAAPI_ACCOUNT_ID set. It reads the MT5 DEMO account through MetaApi
 (prices, account mirror, candles every COLLECTION_INTERVAL_SECONDS), so no Windows PC is needed. Read-only.
 
+Optional step ``fork_sync`` (every tick, after the other steps but health): merges upstream's deploy branch into the fork that Vercel deploys
+from (aurum/orchestration/fork_sync.py), only when FORK_SYNC_TOKEN and FORK_SYNC_REPO are set. GitHub only.
+
 Optional step 0, ``approval_expiry``: Module 07's own expiry pass, only when ``approval_responses.expire_overdue_requests``
 is on (hosts that run no Module 07 worker).
 
@@ -64,6 +67,9 @@ class Worker:
         from aurum.collectors.broker_feed import enabled as broker_feed_enabled
         if broker_feed_enabled(st):
             steps.insert(0, ("broker_feed", self._broker_feed))             # first: fresh broker prices idle the backup feed
+        from aurum.orchestration.fork_sync import enabled as fork_sync_enabled
+        if fork_sync_enabled(st):
+            steps.append(("fork_sync", self._fork_sync))                    # after the feeds: GitHub only
         if force_health or self._health_due(self.svc.config().health.interval_seconds):
             steps += [("health", self.svc.check_all), ("workflow_health", self.svc.evaluate_workflow_health)]
             self._last_health = time.monotonic()
@@ -117,6 +123,10 @@ class Worker:
     def _broker_feed(self) -> dict[str, Any]:
         from aurum.collectors.broker_feed import feed_from_settings
         return feed_from_settings(self.svc.repo.engine, self.svc.settings).run()
+
+    def _fork_sync(self) -> dict[str, Any]:
+        from aurum.orchestration.fork_sync import sync_fork
+        return sync_fork(self.svc.settings)
 
     def _approval_expiry(self) -> dict[str, Any]:
         from aurum.orchestration.approval_responses import ApprovalResponseHandler

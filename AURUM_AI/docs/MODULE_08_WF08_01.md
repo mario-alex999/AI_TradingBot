@@ -105,7 +105,7 @@ The deployed demo runs without a resident Module 08 worker:
 * **API**: Vercel project `aurum-api` (`AURUM_AI/api/index.py`), database on Supabase.
 * **Worker pass over HTTP**: `POST /api/v1/orchestration/worker/tick` runs one worker pass (bridge, deliver, schedules,
   dispatch, time-outs, health when due, Module 05 signal outcomes every 5 minutes; with `TWELVE_DATA_API_KEY` set, first the cloud backup price feed, which fetches
-  only while the MT5 PC sends no prices: [BACKUP_PRICES.md](BACKUP_PRICES.md)). It accepts only service tokens with the `orchestration:tick` scope.
+  only while the MT5 PC sends no prices: [BACKUP_PRICES.md](BACKUP_PRICES.md); with `FORK_SYNC_TOKEN` and `FORK_SYNC_REPO` set, last the `fork_sync` step, which merges this repository's deploy branch into the fork Vercel deploys from: `aurum-frontend/DEPLOY_VERCEL.md`). It accepts only service tokens with the `orchestration:tick` scope.
 * **Timer**: Supabase `pg_cron` job `aurum-worker-tick` calls that endpoint every 2 minutes (`*/2 * * * *`) through `pg_net`. Its token is
   read from the Supabase vault (`aurum_tick_token`) at run time. Overlapping passes are safe (claims, leases and unique
   schedule slots).

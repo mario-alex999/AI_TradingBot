@@ -78,20 +78,26 @@ Never put passwords, database URLs or API keys in `VITE_*` variables: they are c
 
 ## Deploying from a fork
 
-The hosted projects can deploy from a fork of the repository (Vercel's GitHub app installed on the fork). Merges land in
-the original repository, so the fork has to follow it:
+The hosted projects deploy from a fork of the repository (Vercel's GitHub app can only see the fork owner's account).
+Merges land in the original repository, so the fork has to follow it. The hosted worker does this:
 
-* `.github/workflows/sync-fork.yml` does this. In the fork it merges the deploy branch (`claude/aurum-frontend-foundation`)
-  from the original every 10 minutes, and Vercel deploys each push. In the original repository it does nothing.
-* Once, in the fork: click **Sync fork** so the workflow file arrives, then open the **Actions** tab and enable workflows.
-  **Run workflow** on *Sync fork from upstream* syncs at once.
-* GitHub's own token may not change workflow files. So that merges which edit `.github/workflows` sync on their own too,
-  give the job a token once, in the fork:
-  1. GitHub -> Settings -> Developer settings -> Fine-grained tokens -> **Generate new token**. Repository access: only the
-     fork. Repository permissions: **Contents: Read and write** and **Workflows: Read and write**. Pick the longest
-     expiry you are comfortable with and renew it before it runs out.
-  2. Fork -> Settings -> Secrets and variables -> Actions -> **New repository secret**, name `SYNC_TOKEN`, value the token.
-  Without `SYNC_TOKEN` the job uses GitHub's own token, and a merge that edits a workflow fails visibly and needs one
-  manual **Sync fork**.
-* GitHub turns scheduled workflows off after 60 days without activity in a public repository. If the original has no
-  merges for that long, re-enable *Sync fork from upstream* in the fork's Actions tab.
+* The Module 08 worker step `fork_sync` (`AURUM_AI/aurum/orchestration/fork_sync.py`) asks GitHub to merge the deploy
+  branch (`claude/aurum-frontend-foundation`) from the original into the fork on every worker pass. On the hosted API
+  Supabase `pg_cron` runs a pass every 2 minutes, so a merge reaches the fork, and Vercel deploys it, within a few
+  minutes. When nothing is new GitHub answers "up to date" and nothing happens. It runs only when both are set on the
+  **aurum-api** Vercel project:
+  * `FORK_SYNC_REPO` - the fork, e.g. `codyisangry/AI_TradingBot`;
+  * `FORK_SYNC_TOKEN` - a fine-grained GitHub token (Sensitive). Create it once: GitHub -> Settings -> Developer
+    settings -> Fine-grained tokens -> **Generate new token**. Repository access: only the fork. Repository permissions:
+    **Contents: Read and write** and **Workflows: Read and write** (so merges that edit `.github/workflows` go through
+    too). Pick a long expiry and renew it before it runs out; a dead token shows as `fork_sync` failed with
+    "token invalid or expired" in the worker result and the `aurum-api` logs ("Fork sync refused").
+  Optional: `FORK_SYNC_BRANCH` (default `claude/aurum-frontend-foundation`), `FORK_SYNC_TIMEOUT_SECONDS` (default 8).
+* The worker code itself is deployed from the fork, so the merge that first adds or changes `fork_sync` needs one
+  manual **Sync fork** on GitHub. After that no clicks are needed.
+* Backup: `.github/workflows/sync-fork.yml` does the same from the fork's own Actions (enable Actions in the fork; it
+  uses the fork secret `SYNC_TOKEN` with the same permissions, or GitHub's own token, which cannot change workflow files).
+  GitHub runs its 10-minute schedule only a few times a day, so it is a fallback, not the main path. In the original
+  repository it does nothing.
+* GitHub turns scheduled workflows off after 60 days without activity in a public repository; the worker step is not
+  affected.

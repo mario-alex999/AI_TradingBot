@@ -172,6 +172,13 @@ class Settings(BaseSettings):
     backup_prices_mt5_stale_minutes: int = Field(5, ge=1, le=240)    # MT5 counts as offline after this long without a tick
     backup_prices_unavailable_hours: int = Field(24, ge=1, le=720)   # pause a symbol the plan does not cover
 
+    # Deploy fork sync (aurum/orchestration/fork_sync.py): the hosted worker merges upstream's deploy branch into the fork
+    # Vercel deploys from. Off unless both FORK_SYNC_TOKEN (a secret, never logged) and FORK_SYNC_REPO are set.
+    fork_sync_token: SecretStr | None = None
+    fork_sync_repo: str | None = None                       # e.g. codyisangry/AI_TradingBot
+    fork_sync_branch: str = "claude/aurum-frontend-foundation"
+    fork_sync_timeout_seconds: float = Field(8, gt=0, le=30)
+
     # Optional AI review: advisory only, off by default. It needs all three of AI_REVIEW_ENABLED=true, ANTHROPIC_API_KEY
     # and AI_REVIEW_MONTHLY_BUDGET_USD. The budget is a hard stop, enforced before each API call.
     ai_review_enabled: bool = False
@@ -211,7 +218,7 @@ class Settings(BaseSettings):
 
     @field_validator("mt5_login", "mt5_terminal_path", "mt5_server", "mt5_password", "database_url",
                      "aurum_admin_api_key", "economic_calendar_provider", "economic_calendar_api_key",
-                     "economic_calendar_base_url", "fred_api_key", "twelve_data_api_key", "metaapi_token", "metaapi_account_id", "metaapi_region", "risk_max_per_trade_pct", "risk_max_daily_loss_pct",
+                     "economic_calendar_base_url", "fred_api_key", "twelve_data_api_key", "fork_sync_token", "fork_sync_repo", "metaapi_token", "metaapi_account_id", "metaapi_region", "risk_max_per_trade_pct", "risk_max_daily_loss_pct",
                      "risk_max_open_positions", "risk_max_total_exposure_pct", "risk_max_correlated_exposure_pct", "anthropic_api_key", "openai_api_key", "ai_provider_model", "ai_provider_base_url",
                      "ai_review_monthly_budget_usd", "approvals_events_webhook_url", "smtp_host", "smtp_username",
                      "smtp_password", "smtp_from", "telegram_bot_token", "telegram_chat_id", "orchestration_service_token",
