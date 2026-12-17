@@ -65,7 +65,8 @@ class Settings(BaseSettings):
     metaapi_account_lookback_days: int = Field(30, ge=1, le=3650)
     metaapi_feed_budget_seconds: float = Field(25, ge=5, le=50)  # hosted API: start no new instrument after this
     metaapi_feed_deadline_seconds: float = Field(40, ge=10, le=55)  # hosted API: no MetaApi request after this
-    metaapi_candle_timeout_seconds: float = Field(8, gt=0, le=60)   # hosted API: per candle request
+    metaapi_candle_timeout_seconds: float = Field(4, gt=0, le=60)   # hosted API: per candle request attempt
+    metaapi_candle_retries: int = Field(2, ge=0, le=5)                # hosted API: new-connection retries on timeout
     metaapi_live_quotes: bool = True                         # quotes/stream read the live MetaApi price (read-only)
     metaapi_live_quote_seconds: float = Field(2, ge=1, le=60)  # at most one live read per this many seconds
 

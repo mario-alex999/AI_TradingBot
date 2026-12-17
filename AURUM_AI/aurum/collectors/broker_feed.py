@@ -10,8 +10,9 @@ when MARKET_DATA_BACKEND=metaapi, METAAPI_TOKEN and METAAPI_ACCOUNT_ID are set a
    complete M5 candle due, without the parquet snapshots, because the hosted API's disk is read-only. Instruments whose
    last candle collection failed go last, then the ones with the oldest candles go first, so one instrument that
    MetaApi is slow to answer cannot block the others pass after pass. Each candle request waits at most
-   METAAPI_CANDLE_TIMEOUT_SECONDS, and after one times out the rest of that instrument's timeframes wait for the next
-   pass. The pass stops starting new instruments after METAAPI_FEED_BUDGET_SECONDS, so the worker tick (60 s limit on
+   METAAPI_CANDLE_TIMEOUT_SECONDS and is retried up to METAAPI_CANDLE_RETRIES times on a new connection (MetaApi's
+   market-data servers sometimes hang on one request and answer the next at once); after that the rest of that
+   instrument's timeframes wait for the next pass. The pass stops starting new instruments after METAAPI_FEED_BUDGET_SECONDS, so the worker tick (60 s limit on
    the hosted API) always finishes; the rest are collected on the next ticks. The first download of
    HISTORICAL_CANDLE_COUNT candles is therefore spread over a few ticks.
 
@@ -111,6 +112,7 @@ class BrokerFeed:
                     gw.api.deadline = started + self.settings.metaapi_feed_deadline_seconds   # hard stop for requests
                 if hasattr(gw, "candle_timeout"):
                     gw.candle_timeout = self.settings.metaapi_candle_timeout_seconds
+                    gw.candle_retries = self.settings.metaapi_candle_retries
                 run_id = f"feed-{uuid.uuid4().hex[:31]}"
                 ticks = 0
                 for inst in instruments:
