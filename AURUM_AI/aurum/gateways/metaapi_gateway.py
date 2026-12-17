@@ -115,6 +115,7 @@ class MetaApiHttp:
         self._token, self.account_id, self.domain = token, account_id, domain.strip().strip("/")
         self.timeout = timeout
         self.deadline: float | None = None     # time.monotonic() after which no request is started (hosted worker tick)
+        self._transport = transport
         self._http = httpx.Client(timeout=timeout, transport=transport, headers={"auth-token": token},
                                   follow_redirects=False)
         self.client_url: str | None = None
@@ -127,19 +128,37 @@ class MetaApiHttp:
     def provisioning_url(self) -> str:
         return f"https://mt-provisioning-api-v1.{self.domain}"
 
+    def _send(self, url: str, params: dict[str, Any] | None, timeout: float, fresh: bool) -> httpx.Response:
+        if not fresh:
+            return self._http.get(url, params=params, timeout=timeout)
+        # A retry goes out on a new connection: a request that hangs on one MetaApi server often answers at once on
+        # another, and reusing the pooled connection would send it back to the same one.
+        with httpx.Client(timeout=timeout, transport=self._transport, headers={"auth-token": self._token},
+                          follow_redirects=False) as client:
+            return client.get(url, params=params)
+
     def _get(self, url: str, params: dict[str, Any] | None = None, what: str = "request",
-             timeout: float | None = None) -> Any:
-        timeout = min(self.timeout, timeout) if timeout else self.timeout
-        if self.deadline is not None:
-            left = self.deadline - time.monotonic()
-            if left < 1:
-                raise MetaApiError(f"Time budget used up before the {what}; it is read on the next run.")
-            timeout = min(timeout, left)
-        try:
-            resp = self._http.get(url, params=params, timeout=timeout)
-        except httpx.HTTPError as exc:
-            raise MetaApiError(f"MetaApi did not answer the {what} ({type(exc).__name__}).",
-                               timed_out=isinstance(exc, httpx.TimeoutException)) from exc
+             timeout: float | None = None, retries: int = 0) -> Any:
+        attempt = 0
+        while True:
+            limit = min(self.timeout, timeout) if timeout else self.timeout
+            if self.deadline is not None:
+                left = self.deadline - time.monotonic()
+                if left < 1:
+                    raise MetaApiError(f"Time budget used up before the {what}; it is read on the next run.")
+                limit = min(limit, left)
+            try:
+                resp = self._send(url, params, limit, fresh=attempt > 0)
+                break
+            except httpx.TimeoutException as exc:
+                if attempt < retries:
+                    attempt += 1
+                    log.info("MetaApi did not answer the %s in %.0f s; retrying (%d/%d)", what, limit, attempt, retries)
+                    continue
+                raise MetaApiError(f"MetaApi did not answer the {what} ({type(exc).__name__}"
+                                   f"{f', {attempt + 1} tries' if attempt else ''}).", timed_out=True) from exc
+            except httpx.HTTPError as exc:
+                raise MetaApiError(f"MetaApi did not answer the {what} ({type(exc).__name__}).") from exc
         if resp.status_code == 401:
             raise MetaApiError("MetaApi rejected METAAPI_TOKEN (401). Create a new token at app.metaapi.cloud.", 401)
         if resp.status_code == 403:
@@ -179,13 +198,13 @@ class MetaApiHttp:
 
     # ---- account reads (client API)
     def read(self, path: str, params: dict[str, Any] | None = None, market: bool = False, what: str = "request",
-             timeout: float | None = None) -> Any:
+             timeout: float | None = None, retries: int = 0) -> Any:
         if not any(p.match(path) for p in _READ_PATHS):
             raise ReadOnlyViolation(f"Refusing MetaApi path {path!r}: not on the read-only allowlist.")
         base = self.market_url if market else self.client_url
         if base is None:
             raise MT5ConnectionError("Not connected to MetaApi. Call connect() first.")
-        return self._get(f"{base}/users/current/accounts/{self.account_id}{path}", params, what, timeout)
+        return self._get(f"{base}/users/current/accounts/{self.account_id}{path}", params, what, timeout, retries)
 
 
 class MetaApiGateway:
@@ -209,6 +228,7 @@ class MetaApiGateway:
         # Hosted feed: a shorter per-request timeout for candle reads, and the symbols whose candle read timed out in
         # this pass. Their remaining timeframes are skipped, so one slow symbol cannot use up the whole worker tick.
         self.candle_timeout: float | None = None
+        self.candle_retries = 0
         self.slow_symbols: set[str] = set()
 
     def _learn_offset(self, kind: str, newest: datetime, now: datetime, period: timedelta = timedelta(0)) -> None:
@@ -392,7 +412,7 @@ class MetaApiGateway:
                 params["startTime"] = _iso(start)
             try:
                 page = self.api.read(path, params, market=True, what=f"{broker_symbol} {timeframe} candles",
-                                     timeout=self.candle_timeout)
+                                     timeout=self.candle_timeout, retries=self.candle_retries)
             except MetaApiError as exc:
                 if exc.timed_out:
                     self.slow_symbols.add(broker_symbol)

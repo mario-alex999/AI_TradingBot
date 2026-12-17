@@ -450,3 +450,35 @@ def test_broker_feed_puts_a_failing_instrument_last(tmp_path):
     assert out["candles"]["collected"]["XAUUSD"]["stored"] > 0          # the slow one did not block gold
     again = feed()
     assert [i.symbol for i in again._candles_due(again._instruments(), NOW, True)] == ["XAUUSD", "EURUSD"]
+
+
+class HangsOnce(FakeMetaApi):
+    """The first ``hangs`` candle requests time out; later ones answer (MetaApi's flaky market-data servers)."""
+
+    def __init__(self, hangs=1, **kw):
+        super().__init__(**kw)
+        self.hangs = hangs
+
+    def _candles(self, rest, request):
+        if self.hangs > 0:
+            self.hangs -= 1
+            raise httpx.ReadTimeout("hang", request=request)
+        return super()._candles(rest, request)
+
+
+def test_a_hung_candle_request_is_retried(tmp_path):
+    fake = HangsOnce(hangs=2)
+    with gateway(tmp_path, fake) as gw:
+        gw.candle_timeout, gw.candle_retries = 1, 2
+        rates = gw.copy_rates("EURUSDm", "H1", 0, 5)
+        assert rates is not None and len(rates) == 5
+        assert not gw.slow_symbols
+
+
+def test_retries_are_limited(tmp_path):
+    fake = HangsOnce(hangs=3)
+    with gateway(tmp_path, fake) as gw:
+        gw.candle_timeout, gw.candle_retries = 1, 1
+        with pytest.raises(MT5ConnectionError, match="2 tries"):
+            gw.copy_rates("EURUSDm", "H1", 0, 5)
+        assert "EURUSDm" in gw.slow_symbols
