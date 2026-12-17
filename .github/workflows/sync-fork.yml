@@ -1,4 +1,6 @@
-# Keeps a fork that Vercel deploys from up to date with this repository.
+# Backup for keeping a fork that Vercel deploys from up to date with this repository. The main path is the hosted
+# worker step fork_sync (AURUM_AI/aurum/orchestration/fork_sync.py), because GitHub runs this schedule only a few times a
+# day.
 #
 # The hosted AURUM projects (aurum-api, aurum-ai) deploy from a fork. Without this, every merge here needs a manual
 # "Sync fork" on GitHub before it reaches the live site. In the fork this job merges the deploy branch from upstream
