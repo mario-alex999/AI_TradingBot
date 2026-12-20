@@ -131,7 +131,7 @@ def test_management_and_dashboard_endpoints(api, h):
     d = api.get("/api/v1/approvals/dashboard").json()
     assert d["counts"]["PENDING"] == 1 and len(d["pending"]) == 1
     p = api.get("/api/v1/trade-management/positions").json()
-    assert p["source"] == "account_mirror" and "Module 09 is not built" in p["note"]
+    assert p["source"] == "account_mirror" and "read-only account mirror" in p["note"]
     assert api.get("/api/v1/approvals/health").json()["dependencies"]["module09"]["ok"] is False
 
 

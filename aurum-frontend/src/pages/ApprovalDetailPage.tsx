@@ -237,7 +237,7 @@ function Detail({ d }: { d: ApprovalDetail }) {
                 <dl>
                   <Field label="Request">{d.handoff.executionRequestId.slice(0, 8)}</Field>
                   <Field label="Status">{d.handoff.status}</Field>
-                  <Field label="Picked up">{d.handoff.pickedUpAt ? formatDateTime(d.handoff.pickedUpAt) : 'Not yet (Module 09 is not built)'}</Field>
+                  <Field label="Picked up">{d.handoff.pickedUpAt ? formatDateTime(d.handoff.pickedUpAt) : 'Not yet (Module 09 picks it up on its next pass, unless switched off)'}</Field>
                 </dl>
                 {d.handoff.results.map((x) => (
                   <p key={x.eventId} className="mt-2 text-xs text-ink-muted">

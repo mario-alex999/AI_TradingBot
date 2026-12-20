@@ -20,12 +20,12 @@ audit chain, dependencies and the outbox backlog.
 | "Module 06 decision is BLOCK" | Module 06 blocked the trade | It cannot be approved. Reject it, or revalidate if conditions changed |
 | "A risk lock is active" | A Module 06 lock (daily loss, drawdown…) | See the Risk Management page. Locks are cleared there, not here |
 | Requests stay `APPROVED` | The worker is not running, or Module 06 is unavailable at handoff | Start `python -m aurum.cli approvals worker`. Check `approvals status` → Module 06 |
-| Requests stay `EXECUTION_PENDING` | Module 09 is not built, so nobody executes | Expected. The execution request waits in `/approvals/execution/queue` |
+| Requests stay `EXECUTION_PENDING` | Module 09 is switched off (`EXECUTION_MODE=off`), or its checks are waiting (price away from entry, stale quote, kill switch, daily cap) | Expected while off: the request waits in `/approvals/execution/queue`. Otherwise open *Trading → Trade Execution* and the request's checks ([MODULE_09_EXECUTION.md](../MODULE_09_EXECUTION.md)) |
 | Requests never expire | Worker not running | Start the worker. The approve call also refuses expired requests itself |
 | No new requests from Module 05 | Worker not running, no new candidates, or candidates fail validation | `python -m aurum.cli approvals sync` shows `ingested`, `closed` and `errors`. The audit log records rejections with the reason |
 | Positions list is empty or "stale" | The account mirror has not been refreshed | `python -m aurum.cli sync-account --loop` keeps it fresh (DEMO accounts only) |
 | `422 STOP_WIDENING_NOT_ALLOWED` | The new stop increases risk | By policy, widening is off. If it is allowed, it needs a Module 06 PASS at the new stop |
-| `422 NOT_AVAILABLE` for pending-order actions | No source reports pending orders before Module 09 exists | Expected |
+| `422 NOT_AVAILABLE` for pending-order actions | Module 09 places and manages market orders only, not pending orders | Expected |
 | Outbox "dead" count grows | Webhook unreachable (n8n down or wrong URL) | Fix `APPROVALS_EVENTS_WEBHOOK_URL` and check that n8n is running and the workflow is active. Dead events stay readable at `/approvals/events` |
 | Email or Telegram deliveries are `not_configured` | Channel enabled in the policy but not in `.env` | Set the `SMTP_*` or `TELEGRAM_*` values (and `NOTIFY_EMAIL_ENABLED=true`). Restart the worker |
 | `audit chain: invalid` | A row was altered outside the application | Investigate. On PostgreSQL the append-only triggers block normal updates, so this indicates direct database tampering. Do not "fix" the rows |

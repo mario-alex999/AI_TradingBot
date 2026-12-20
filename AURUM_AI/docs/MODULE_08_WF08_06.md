@@ -5,9 +5,9 @@ reports whether Module 09 has acknowledged it. Built from *AURUM AI — Module 0
 (section 3, WF08-06).
 
 > **WF08-06 sends no order.** It has no MT5 or broker node, calls no execution endpoint and creates no execution
-> request. **Module 09 (trade execution) is not built**, so today every valid hand-off ends as `awaiting_module_09` and
-> nothing is executed. The document says to build WF08-06 only after Module 09 has its secure execution API; this is
-> the part that can be built before that, and the part after it is listed under *What is left for Module 09*.
+> request. Module 09 ([MODULE_09_EXECUTION.md](MODULE_09_EXECUTION.md), DEMO accounts only) picks the request up
+> itself from Module 07's queue. While Module 09 is switched off (`EXECUTION_MODE=off`, the default) every valid
+> hand-off ends as `awaiting_module_09` and nothing is executed; once it is on, WF08-06 reports its acknowledgement.
 
 ## How the hand-off works in AURUM
 
@@ -17,7 +17,7 @@ steps to the modules that own them, and WF08-06 does not take them over:
 * **Module 07 creates the execution request.** After a person approves, Module 07 runs its final validation, writes
   one execution request per approval into its queue (unique per approval, with a stored hash) and publishes
   `trade.approved_for_execution`.
-* **Module 09 fetches it.** Module 09's contract is to read Module 07's queue (`GET /approvals/execution/queue`,
+* **Module 09 fetches it.** Module 09 (the backend worker step `execution`) reads Module 07's queue (`GET /approvals/execution/queue`,
   scope `execution:read`), verify the approval and the risk assessment itself, and report the outcome
   (`POST /approvals/execution/results`, scope `execution:report`). Nothing pushes a trade to it, so a lost
   acknowledgement can never cause a second order.
@@ -72,11 +72,11 @@ trade.approved_for_execution (Module 07)
   (`DEPENDENCY_UNAVAILABLE`, retryable); a retry re-checks the approval with Module 07. A failure on one request is
   recorded and the run completes with status `partial`.
 
-## What is left for Module 09
+## Where Module 09 takes over
 
-* Module 09 itself: reading the queue, verifying the approval and the risk assessment
-  (`POST /risk/assessments/{id}/validate`) immediately before any order, idempotent order handling, status
-  reconciliation and reporting results.
+* Module 09 reads the queue, verifies the approval and a fresh Module 06 assessment immediately before any order,
+  sends one idempotent order, reconciles uncertain outcomes and reports results to Module 07
+  ([MODULE_09_EXECUTION.md](MODULE_09_EXECUTION.md)). WF08-06 never calls it.
 * Following the outcome after the hand-off (`execution.completed`, `execution.failed`, positions) belongs to WF08-07 ([MODULE_08_WF08_07.md](MODULE_08_WF08_07.md)).
   The approval guard refuses WF08-06 for approvals that are already executed or failed.
 * Module 07's retry of a deferred hand-off (`handoff_due`) runs in the Module 07 worker, which the hosted demo does not

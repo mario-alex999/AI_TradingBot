@@ -38,7 +38,8 @@ prompted for. **There is no password environment variable, by design.**
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | empty, `587`, empty | Required for email |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | empty | `SMTP_PASSWORD` is a secret and is never logged |
 | `SMTP_USE_TLS` | `true` | STARTTLS on 587 |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | empty | Also enable `telegram` in the policy. The token is a secret. Telegram messages are informational and contain no approve link or action |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | empty | Also enable `telegram` in the policy, or set `NOTIFY_TELEGRAM_ENABLED=true`. The token is a secret. Telegram messages are informational and contain no approve link or action. One message per alert goes to the configured chat. Setup steps: [MODULE_09_EXECUTION.md](../MODULE_09_EXECUTION.md) |
+| `NOTIFY_TELEGRAM_ENABLED` | `false` | `true` turns the Telegram channel on whatever the stored policy says |
 
 If a channel is enabled in the policy but not configured, deliveries are recorded as `not_configured`, never as sent.
 

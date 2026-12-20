@@ -43,4 +43,6 @@ export type ServerPermission =
   | 'orchestration:trigger'
   | 'orchestration:operate'
   | 'orchestration:manage'
-  | 'mt5:link';
+  | 'mt5:link'
+  | 'execution:protect'
+  | 'execution:resolve';

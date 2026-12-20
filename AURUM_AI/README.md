@@ -277,8 +277,8 @@ Start with [docs/MODULE_06_README.md](docs/MODULE_06_README.md). n8n in Docker: 
 ## Module 07 - Human Approval and Trade Management Engine
 
 Every trade idea needs an explicit, signed-in person to approve it, after Module 06 and 14 server-side checks.
-**APPROVE** creates an execution *request* for Module 09, which is not built yet. Module 07 never places, modifies or
-closes a trade and never connects to MT5. A Module 06 BLOCK can never be approved.
+**APPROVE** creates an execution *request* for Module 09, which re-checks it before sending it to the DEMO account.
+Module 07 never places, modifies or closes a trade and never connects to MT5. A Module 06 BLOCK can never be approved.
 
 ```
 python -m aurum.cli init-db
@@ -322,6 +322,22 @@ python -m aurum.cli orchestration setup-wf08-01 --n8n-workflow-id <id>     # one
 
 Start with [docs/MODULE_08_README.md](docs/MODULE_08_README.md).
 
+## Module 09 - MT5 Trade Execution (DEMO accounts only)
+
+The only part of AURUM that places, modifies or closes an order. It takes trades a person approved in Module 07,
+re-verifies the approval and a fresh Module 06 assessment, checks the account, symbol, price, spread, stops, volume and
+margin, then sends **one** order to an allowed **DEMO** account (MetaApi). Uncertain outcomes are reconciled against the
+account and never re-sent. A kill switch holds new orders without touching open positions. Live trading is disabled in
+code, and the module **ships switched off** (`EXECUTION_MODE=off`; `dry_run` runs every check without sending).
+n8n never talks to MT5 or the broker. Tested with a mock broker and a mocked MetaApi only.
+
+```
+python -m aurum.cli execution status
+python -m aurum.cli execution run          # one pass, exactly as the worker runs it
+```
+
+Start with [docs/MODULE_09_EXECUTION.md](docs/MODULE_09_EXECUTION.md). Dashboard: *Trading → Trade Execution*.
+
 ## Project layout
 ```
 aurum/  config.py · logging_config.py · cli.py
@@ -340,6 +356,7 @@ aurum/  config.py · logging_config.py · cli.py
         risk/                            Module 06: calculator · account · portfolio · rules · engine ·
                                          repository · service · simulation · cli (never places trades)
         approvals/                       Module 07: human approval, trade-management requests, notifications
+        execution/                       Module 09: state machine · checks · broker adapters (MetaApi, mock) · reconciliation
         orchestration/                   Module 08: registry · executions · events · worker · one module per
                                          WF08 workflow (n8n files in n8n/workflows/)
         exporters/market_data_exporter.py

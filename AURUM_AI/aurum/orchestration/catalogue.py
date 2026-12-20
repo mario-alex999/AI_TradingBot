@@ -125,6 +125,19 @@ _E: list[EventType] = [
     EventType("execution.completed", "execution", (M09, M07), _f("approval_id"), _f("order_ticket", "symbol", "fill_price"), critical=True,
               replayable=False),
     EventType("execution.failed", "execution", (M09, M07), _f("approval_id"), _f("error", "symbol"), critical=True, replayable=False),
+    # Module 09's own execution lifecycle (published through the shared outbox; never by n8n, never replayable)
+    *[EventType(f"execution.{s}", "execution", (M09,), _f("execution_request_id"),
+                _f("approval_id", "management_request_id", "symbol", "action", "status", "reason", "position_id",
+                   "order_ticket", "fill_price", "executed_volume", "environment"), critical=True, replayable=False)
+      for s in ("request.received", "order.accepted", "order.rejected", "order.partially_filled", "order.filled",
+                "position.opened", "position.modified", "position.closed", "outcome.unknown")],
+    EventType("execution.reconciliation.required", "execution", (M09,), _f(), _f("execution_request_id", "kind", "ref",
+                                                                               "severity", "detail"), critical=True,
+              replayable=False, description="Module 09 found a difference between the broker and AURUM's records."),
+    EventType("execution.reconciliation.completed", "execution", (M09,), _f("execution_request_id"), _f("result"),
+              critical=True, replayable=False),
+    *[EventType(f"execution.kill_switch.{s}", "execution", (M09,), _f("protection_id:int"), _f("scope", "target", "reason", "by"),
+                critical=True, replayable=False) for s in ("activated", "reset")],
     EventType("position.updated", "execution", (M09, M07), _f("position_id"), _f("symbol", "volume", "profit")),
     EventType("position.closed", "execution", (M09, M07), _f("position_id"), _f("symbol", "profit")),
     # trade management (Module 07 decides, Module 09 completes)

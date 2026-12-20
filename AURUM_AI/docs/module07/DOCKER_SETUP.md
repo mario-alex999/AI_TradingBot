@@ -43,7 +43,8 @@ safe, because every step is idempotent and serialised in the database. It is sti
 On 2026-11-09:
 - The image was built.
 - `approvals status` ran inside the container against the live `aurum-timescaledb` database and reported status `ok`,
-  a valid audit chain, Module 06 `ok`, and Module 09 "Not built".
+  a valid audit chain, Module 06 `ok`, and Module 09 "Not built" (that check predates Module 09; it now reports
+  Module 09 as switched off while `EXECUTION_MODE=off`).
 - `docker compose … config` validates.
 
 ## n8n

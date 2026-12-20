@@ -1,5 +1,9 @@
 # Module 07 delivery report: Human Approval and Trade Management Engine
 
+> **Point-in-time report.** Written when Module 07 was delivered, before Module 09 existed. Module 09 (trade execution,
+> DEMO only) is now built and ships switched off: see [../MODULE_09_EXECUTION.md](../MODULE_09_EXECUTION.md). Where this report says
+> Module 09 is not built or blocked, that described the state at delivery.
+
 Date: 2026-11-09. Module version `7.0.0`, event contract `1.0`. Nothing has been committed. All changes are in the
 working tree for review.
 

@@ -33,6 +33,7 @@ const SettingsPage = lazy(() => import('@/pages/SettingsPage'));
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
 const ApprovalsPage = lazy(() => import('@/pages/ApprovalsPage'));
 const ApprovalDetailPage = lazy(() => import('@/pages/ApprovalDetailPage'));
+const ExecutionPage = lazy(() => import('@/pages/ExecutionPage'));
 
 export default function App() {
   useApplyTheme();
@@ -64,6 +65,7 @@ export default function App() {
           <Route path="trades" element={<RequirePermission permission="view:trading"><TradeManagementPage /></RequirePermission>} />
           <Route path="approvals" element={<RequirePermission permission="view:dashboard"><ApprovalsPage /></RequirePermission>} />
           <Route path="approvals/:id" element={<RequirePermission permission="view:dashboard"><ApprovalDetailPage /></RequirePermission>} />
+          <Route path="execution" element={<RequirePermission permission="view:trading"><ExecutionPage /></RequirePermission>} />
           <Route path="risk" element={<RequirePermission permission="view:risk"><RiskManagementPage /></RequirePermission>} />
           <Route path="backtesting" element={<RequirePermission permission="view:trading"><BacktestingPage /></RequirePermission>} />
           <Route path="performance" element={<RequirePermission permission="view:trading"><PerformancePage /></RequirePermission>} />

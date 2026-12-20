@@ -20,6 +20,7 @@ import {
   Sparkles,
   ClipboardCheck,
   Workflow,
+  Send,
   type LucideIcon,
 } from 'lucide-react';
 import type { Permission } from '@/types/auth';
@@ -63,6 +64,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { path: '/signals', label: 'AI Signals', icon: Sparkles, permission: 'view:trading' },
       { path: '/approvals', label: 'Trade Approvals', icon: ClipboardCheck, permission: 'view:dashboard' },
       { path: '/trades', label: 'Trade Management', icon: ArrowLeftRight, permission: 'view:trading' },
+      { path: '/execution', label: 'Trade Execution', icon: Send, permission: 'view:trading' },
       { path: '/risk', label: 'Risk Management', icon: ShieldCheck, permission: 'view:risk' },
       { path: '/backtesting', label: 'Backtesting', icon: FlaskConical, permission: 'view:trading' },
       { path: '/performance', label: 'Performance Analytics', icon: PieChart, permission: 'view:trading' },

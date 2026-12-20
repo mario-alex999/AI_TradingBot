@@ -169,7 +169,10 @@ class OrchestrationService(RegistryMixin, ExecutionMixin, EventMixin, OpsMixin):
         out: dict[str, ModuleEndpoint] = {}
         for mid, name, path, token in DEFAULT_MODULES:
             override = cfg.modules.get(mid)
-            url = override.base_url if override and override.base_url else (base if mid <= "module_07" else None)
+            # Module 09 runs in this API; it counts as deployed once EXECUTION_MODE is dry_run or demo.
+            in_process = mid <= "module_07" or (mid == "module_09" and
+                                                 str(getattr(self.settings, "execution_mode", "off") or "off") != "off")
+            url = override.base_url if override and override.base_url else (base if in_process else None)
             if override is not None and not override.enabled:
                 url = None
             out[mid] = ModuleEndpoint(mid, name, url, path, token,

@@ -5,8 +5,9 @@ shows the evidence and asks an authorised person to **approve, reject or request
 approval, re-checked at handoff, becomes an execution request for Module 09.
 
 > **Module 07 never places, modifies or closes an order, and never connects to MetaTrader 5.** An approval is an
-> execution *request* that Module 09 must validate again with Module 06 before trading. Module 09 is not built yet, so
-> approved requests wait in its queue (`GET /api/v1/approvals/execution/queue`).
+> execution *request* that Module 09 must validate again with Module 06 before trading. Module 09
+> ([../MODULE_09_EXECUTION.md](../MODULE_09_EXECUTION.md), DEMO only) reads its queue (`GET /api/v1/approvals/execution/queue`);
+> while Module 09 is switched off (`EXECUTION_MODE=off`) approved requests wait there.
 
 ## What it does
 - **Intake.** It takes trade ideas from Module 05: the worker pulls `trade_candidates`, a service can send

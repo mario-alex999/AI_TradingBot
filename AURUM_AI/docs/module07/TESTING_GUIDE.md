@@ -21,7 +21,7 @@ Tests use SQLite templates, so they need no database server, network, MT5 or rea
 | `test_state_machine.py` | 246 | Every (from, to) pair for approvals and management. Terminal states. Unknown statuses |
 | `test_approval_rules.py` | 25 | The 14 approval checks, BLOCK never approvable, confirmation mismatch, stale evidence or version, multi-person, idempotent retries, forward-only execution results |
 | `test_intake.py` | 16 | Payload validation, Decimal conversion, SL/TP sides, duplicates, versions, Module 05 normalisation |
-| `test_management_worker_failures.py` | 18 | Management actions and validation, emergency phrase, stop widening, worker ticks, outbox retry and dead letter, email and Telegram retries, `not_configured`, Module 06 outage at handoff |
+| `test_management_worker_failures.py` | 19 | Management actions and validation, emergency phrase, stop widening, worker ticks, outbox retry and dead letter, email and Telegram retries, `NOTIFY_TELEGRAM_ENABLED` turning Telegram on with one message per alert, `not_configured`, Module 06 outage at handoff |
 | `test_api_security.py` | 14 | Sign-in required, wrong password and lockout, httpOnly cookie and CSRF, idle timeout, logout, observer cannot decide, service token cannot approve even with the scope, structured BLOCK error, camelCase read-only detail, Module 09 contract endpoints and inbound events, management and dashboard endpoints, notifications merge, decision rate limit (429), SSE stream delivers camelCase outbox events |
 | `test_e2e_scenarios.py` | 10 | The 10 end-to-end scenarios of the specification (S1–S10) |
 | `test_integration_module06.py` | 4 | **Real Module 06 `RiskService`**: PASS flow, lock blocks approval, revalidation frees the reservation, BLOCK on a bad stop |
@@ -74,7 +74,8 @@ npx vitest run src/test/approvals.test.tsx
 ## Known gaps in automated coverage
 - Line coverage is not measured: no coverage tool is installed in the project environment, and it could not be
   installed offline.
-- Module 09 exists only as the test adapter, so no test touches a real execution path. None exists yet.
+- Module 09 itself is tested in `tests/execution/` against the real Module 07 service with a mock broker and a mocked
+  MetaApi REST API. No test reaches a real broker account.
 
 ## Manual end-to-end check
 See the manual testing guide in [MODULE_07_DELIVERY_REPORT.md](MODULE_07_DELIVERY_REPORT.md#j-manual-testing-guide).

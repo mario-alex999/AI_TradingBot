@@ -47,3 +47,7 @@ truncated data, and requires identical results.
 proves the MetaApi gateway sends only GET requests to an allowlist of read paths and refuses non-DEMO accounts
 ([BROKER_METAAPI.md](BROKER_METAAPI.md)). `tests/test_live_quotes.py` covers the live MetaApi dashboard quotes and
 that a future-dated stored tick is never shown as the latest price.
+
+Module 09 (execution, DEMO only) has its own tests in `tests/execution/`: the engine and state machine against the
+real Module 07 service and a scripted mock broker, the MetaApi trade adapter against a mocked REST API, and the HTTP
+API (roles, human-only controls, no endpoint that places an order). See [MODULE_09_EXECUTION.md](MODULE_09_EXECUTION.md).

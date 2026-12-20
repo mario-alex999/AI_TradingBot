@@ -67,7 +67,7 @@ DEFAULT_MODULES: tuple[tuple[str, str, str | None, bool], ...] = (
     ("module_05", "Module 05 - AI Analysis and Decision", "/decision/status", False),
     ("module_06", "Module 06 - Risk Management", "/risk/health", False),
     ("module_07", "Module 07 - Human Approval", "/approvals/health", True),
-    ("module_09", "Module 09 - MT5 Execution", "/health", True),
+    ("module_09", "Module 09 - MT5 Execution", "/execution/health", True),
     ("module_10", "Module 10 - Monitoring and Analytics", "/health", True),
 )
 
@@ -223,6 +223,11 @@ def evaluate(module_id: str, d: dict[str, Any], now: datetime) -> tuple[str, str
         bad = [k for k, v in deps.items() if isinstance(v, dict) and "ok" in v and not v["ok"]]
         bad += [f"instrument {k}" for k, v in (deps.get("instruments") or {}).items() if isinstance(v, dict) and not v.get("ok")]
         return (DEGRADED, f"Dependencies not ok: {bad}.") if bad else (HEALTHY, "Risk engine dependencies ok.")
+    if module_id == "module_09":
+        st, mode = d.get("status"), d.get("mode")
+        if st == "ok":
+            return HEALTHY, ("Dry run: checks only, nothing is sent." if mode == "dry_run" else "Execution ready (DEMO only).")
+        return DEGRADED, str(d.get("detail") or f"Execution engine status '{st}'.")[:300]
     if module_id == "module_07":
         st = d.get("status")
         chain = (d.get("auditChain") or {}).get("valid")

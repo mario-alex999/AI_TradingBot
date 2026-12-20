@@ -32,7 +32,7 @@ flowchart LR
     W[Worker<br/>tick every 15 s]
   end
   M06[Module 06<br/>RiskService]
-  M09[Module 09<br/>not built]
+  M09[Module 09<br/>DEMO execution]
   UI[React UI<br/>human decisions]
   DB[(PostgreSQL / TimescaleDB<br/>migration 0009)]
 
@@ -106,7 +106,7 @@ flowchart LR
   M07 -- assess / validate / cancel --> M06[Module 06 risk]
   M07 -- outbox events, webhook or pull --> M08[Module 08 / n8n]
   M08 -- inbound events, service token, never a decision --> M07
-  M07 -- trade.approved_for_execution, trade_management.approved --> M09[Module 09 execution<br/>not built]
+  M07 -- trade.approved_for_execution, trade_management.approved --> M09[Module 09 execution<br/>DEMO only]
   M09 -- execution results, position.updated --> M07
   M07 -- operational events, /statistics, /health --> M10[Module 10 monitoring]
 ```

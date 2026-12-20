@@ -88,7 +88,7 @@ response is `409 APPROVAL_CHECKS_FAILED` with `error.details` listing every fail
 ## Trade management: `/trade-management`
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `/trade-management/positions` | view | `{source, asOf, ageSeconds, stale, error, note, positions}`. Module 09 positions when it has reported any; otherwise the read-only account mirror (`sync-account`), labelled as such. `stale` is true after 5 minutes |
+| GET | `/trade-management/positions` | view | `{source, asOf, ageSeconds, stale, error, note, positions}`. Positions Module 09 opened (source `module09`), merged with the read-only account mirror (`sync-account`) for every other position; `source` is `module09`, `account_mirror` or `module09+account_mirror`. `stale` is true after 5 minutes |
 | GET | `/trade-management/positions/{positionId}` | view | One position with its management requests |
 | GET | `/trade-management/requests` | view | `?status=&limit=` |
 | POST | `/trade-management/requests` | `management:request` (person). `EMERGENCY_EXIT` also needs `management:emergency` | `{positionId, action, params, reason, clientRequestId}` |

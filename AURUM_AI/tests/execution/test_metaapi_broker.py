@@ -1,0 +1,185 @@
+"""Module 09 MetaApi adapter, against an httpx MockTransport that answers like MetaApi's REST API.
+
+These tests prove how the adapter classifies every answer to the one trade POST. They do not prove that MetaApi or the
+broker behave this way: the adapter has not yet been run against a real MetaApi demo account."""
+from __future__ import annotations
+
+import json
+from decimal import Decimal
+from urllib.parse import unquote
+
+import httpx
+import pytest
+
+from aurum.execution.broker import (
+    BrokerAmbiguous,
+    BrokerRefused,
+    BrokerUnavailable,
+    MetaApiBroker,
+    TradeInstruction,
+)
+
+TOKEN = "metaapi-secret-token-123"
+ACCOUNT = "acc-1234567890"
+PROV = "mt-provisioning-api-v1.agiliumtrade.agiliumtrade.ai"
+CLIENT = "mt-client-api-v1.london.agiliumtrade.ai"
+
+
+class FakeMetaApi:
+    def __init__(self, trade=None, state="DEPLOYED", status="CONNECTED", account_type="ACCOUNT_TRADE_MODE_DEMO"):
+        self.trade = trade or (lambda body: httpx.Response(200, json={
+            "numericCode": 10009, "stringCode": "TRADE_RETCODE_DONE", "message": "Request completed",
+            "orderId": "46870472", "positionId": "46870472"}))
+        self.state, self.status, self.account_type = state, status, account_type
+        self.posts: list[dict] = []
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if request.headers.get("auth-token") != TOKEN:
+            return httpx.Response(401, json={"message": "bad token"})
+        host, path = request.url.host, unquote(request.url.path)
+        if host == PROV:
+            if path == "/users/current/servers/mt-client-api":
+                return httpx.Response(200, json={"domain": "agiliumtrade.ai", "hostname": "mt-client-api-v1"})
+            if path == f"/users/current/accounts/{ACCOUNT}":
+                return httpx.Response(200, json={"_id": ACCOUNT, "state": self.state, "connectionStatus": self.status,
+                                                 "region": "london"})
+            return httpx.Response(404)
+        assert host == CLIENT, host
+        rest = path[len(f"/users/current/accounts/{ACCOUNT}"):]
+        if request.method == "POST":
+            assert rest == "/trade", rest
+            body = json.loads(request.content)
+            self.posts.append(body)
+            return self.trade(body)
+        if rest == "/account-information":
+            return httpx.Response(200, json={"login": 12345678, "server": "Exness-MT5Trial", "broker": "Exness",
+                                             "currency": "USD", "type": self.account_type, "leverage": 200,
+                                             "balance": 10000, "equity": 10010, "freeMargin": 9900, "margin": 110,
+                                             "marginLevel": 9100, "tradeAllowed": True, "investorMode": False,
+                                             "marginMode": "ACCOUNT_MARGIN_MODE_RETAIL_HEDGING"})
+        if rest == "/positions":
+            return httpx.Response(200, json=[
+                {"id": "555", "symbol": "EURUSDm", "type": "POSITION_TYPE_BUY", "volume": 0.1, "openPrice": 1.1,
+                 "currentPrice": 1.101, "stopLoss": 1.095, "takeProfit": 1.11, "unrealizedProfit": 10, "magic": 909090,
+                 "clientId": "AU0123456789ABCDEF", "comment": "AURUM", "time": "2026-12-20T09:00:00.000Z"},
+                {"symbol": "no id, skipped"}])
+        if rest == "/symbols/EURUSDm/specification":
+            return httpx.Response(200, json={"symbol": "EURUSDm", "digits": 5, "point": 0.00001, "minVolume": 0.01,
+                                             "maxVolume": 200, "volumeStep": 0.01, "stopsLevel": 10, "freezeLevel": 5,
+                                             "tradeMode": "SYMBOL_TRADE_MODE_FULL", "contractSize": 100000})
+        return httpx.Response(404, json={"message": "unknown"})
+
+
+def broker(fake: FakeMetaApi) -> MetaApiBroker:
+    b = MetaApiBroker(TOKEN, ACCOUNT, transport=httpx.MockTransport(fake))
+    b.connect()
+    return b
+
+
+def buy() -> TradeInstruction:
+    return TradeInstruction(action="BUY", symbol="EURUSDm", client_id="AU0123456789ABCDEF", comment="AURUM", magic=909090,
+                            volume=Decimal("0.10"), stop_loss=Decimal("1.09500"), take_profit=Decimal("1.11000"),
+                            slippage_points=20)
+
+
+def test_connect_reads_a_demo_account():
+    fake = FakeMetaApi()
+    acc = broker(fake).account()
+    assert acc.environment == "DEMO" and acc.login == "12345678" and acc.margin_mode == "hedging"
+    assert all(r.method == "GET" for r in fake.requests)          # connecting never writes
+
+
+@pytest.mark.parametrize("state,status", [("UNDEPLOYED", "CONNECTED"), ("DEPLOYED", "DISCONNECTED")])
+def test_connect_refuses_an_account_that_is_not_ready(state, status):
+    with pytest.raises(BrokerUnavailable):
+        broker(FakeMetaApi(state=state, status=status))
+
+
+def test_send_posts_one_trade_and_reads_the_result():
+    fake = FakeMetaApi()
+    r = broker(fake).send(buy())
+    assert r.code == "TRADE_RETCODE_DONE" and r.order_id == "46870472" and r.position_id == "46870472"
+    assert len(fake.posts) == 1
+    body = fake.posts[0]
+    assert body["actionType"] == "ORDER_TYPE_BUY" and body["symbol"] == "EURUSDm" and body["volume"] == 0.1
+    assert body["stopLoss"] == 1.095 and body["takeProfit"] == 1.11 and body["clientId"] == "AU0123456789ABCDEF"
+    assert body["magic"] == 909090 and body["slippage"] == 20
+    assert len(body["clientId"]) + len(body["comment"]) <= 26     # MetaApi's limit on clientId + comment
+
+
+def test_modify_and_close_send_the_position_id():
+    fake = FakeMetaApi()
+    b = broker(fake)
+    b.send(TradeInstruction(action="MODIFY", symbol="EURUSDm", client_id="AU1", comment="AURUM", magic=909090,
+                            position_id="555", stop_loss=Decimal("1.1")))
+    b.send(TradeInstruction(action="CLOSE", symbol="EURUSDm", client_id="AU2", comment="AURUM", magic=909090,
+                            position_id="555"))
+    assert [p["actionType"] for p in fake.posts] == ["POSITION_MODIFY", "POSITION_CLOSE_ID"]
+    assert all(p["positionId"] == "555" and "symbol" not in p for p in fake.posts)
+
+
+@pytest.mark.parametrize("response", [
+    httpx.Response(200, json={"numericCode": 10006, "stringCode": "TRADE_RETCODE_REJECT", "message": "Request rejected"}),
+    httpx.Response(200, json={"numericCode": 10019, "stringCode": "TRADE_RETCODE_NO_MONEY", "message": "No money"}),
+    httpx.Response(400, json={"error": "ValidationError", "message": "volume is invalid"}),
+])
+def test_a_definite_refusal_raises_refused(response):
+    fake = FakeMetaApi(trade=lambda body: response)
+    with pytest.raises(BrokerRefused):
+        broker(fake).send(buy())
+    assert len(fake.posts) == 1                                     # never retried
+
+
+@pytest.mark.parametrize("response", [httpx.Response(500, json={}), httpx.Response(504, text="gateway timeout")])
+def test_a_server_error_after_sending_is_ambiguous(response):
+    fake = FakeMetaApi(trade=lambda body: response)
+    with pytest.raises(BrokerAmbiguous):
+        broker(fake).send(buy())
+    assert len(fake.posts) == 1
+
+
+def test_a_timeout_after_sending_is_ambiguous_and_not_retried():
+    def slow(body):
+        raise httpx.ReadTimeout("timed out")
+    fake = FakeMetaApi(trade=slow)
+    with pytest.raises(BrokerAmbiguous):
+        broker(fake).send(buy())
+    assert len(fake.posts) == 1
+
+
+def test_a_connect_error_means_nothing_was_sent():
+    def down(body):
+        raise httpx.ConnectError("refused")
+    with pytest.raises(BrokerUnavailable):
+        broker(FakeMetaApi(trade=down)).send(buy())
+
+
+def test_a_token_without_trade_rights_is_unavailable():
+    with pytest.raises(BrokerUnavailable):
+        broker(FakeMetaApi(trade=lambda body: httpx.Response(403, json={"message": "forbidden"}))).send(buy())
+
+
+def test_send_before_connect_is_refused_locally():
+    fake = FakeMetaApi()
+    with pytest.raises(BrokerUnavailable):
+        MetaApiBroker(TOKEN, ACCOUNT, transport=httpx.MockTransport(fake)).send(buy())
+    assert fake.posts == []
+
+
+def test_positions_and_symbol_are_parsed():
+    b = broker(FakeMetaApi())
+    (p,) = b.positions()
+    assert p.position_id == "555" and p.side == "BUY" and p.volume == Decimal("0.1") and p.magic == 909090
+    assert p.client_id == "AU0123456789ABCDEF" and p.stop_loss == Decimal("1.095")
+    s = b.symbol("EURUSDm")
+    assert s.digits == 5 and s.stops_level == 10 and s.volume_step == Decimal("0.01")
+    assert b.symbol("NOPE") is None
+
+
+def test_the_token_never_appears_in_errors():
+    try:
+        broker(FakeMetaApi(trade=lambda body: httpx.Response(500, text=TOKEN))).send(buy())
+    except BrokerAmbiguous as exc:
+        assert TOKEN not in str(exc)

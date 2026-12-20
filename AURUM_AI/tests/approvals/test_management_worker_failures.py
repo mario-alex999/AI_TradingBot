@@ -138,6 +138,21 @@ def test_email_and_telegram_delivery_with_retry(tmp_path, m07_template_root):
     assert w.deliver_notifications()["sent"] > 0 and email.sent
 
 
+def test_notify_telegram_enabled_turns_telegram_on_and_sends_one_message(tmp_path, m07_template_root):
+    """NOTIFY_TELEGRAM_ENABLED=true switches Telegram on over a stored policy that has it off, and one approval alert
+    becomes one Telegram message (one chat), not one per person who gets the in-app notification."""
+    from m07_harness import H
+    h = H(tmp_path, m07_template_root)
+    assert not h.svc.policy_obj().notifications.channels.get("telegram")
+    h.settings.notify_telegram_enabled = True
+    assert h.svc.policy_obj().notifications.channels.get("telegram") is True
+    tg = Channel()
+    w = Worker(h.svc, h.settings, channels={"telegram": tg}, http_post=lambda u, b: 200)
+    h.ingest(1)
+    w.deliver_notifications()
+    assert len(tg.sent) == 1
+
+
 def test_unconfigured_channel_is_marked_not_configured(tmp_path, m07_template_root):
     from aurum.approvals.policy import Policy
     from m07_harness import H

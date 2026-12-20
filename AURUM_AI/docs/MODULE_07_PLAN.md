@@ -4,6 +4,9 @@ Written 2026-11-09, before implementation, as section 3 of the Module 07 specifi
 repository inspection found and the decisions taken. The build follows the three checkpoints suggested with the
 specification.
 
+> Point-in-time plan: Module 09 did not exist when this was written. It is now built (DEMO only, ships switched off):
+> [MODULE_09_EXECUTION.md](MODULE_09_EXECUTION.md).
+
 ## 1. Repository architecture report
 
 | Area | What exists | Consequence for Module 07 |

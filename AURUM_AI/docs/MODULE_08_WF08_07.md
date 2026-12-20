@@ -4,16 +4,18 @@ Watches the positions AURUM knows about, records each change once and notifies t
 Built from *AURUM AI — Module 08: Complete n8n Automation Architecture* (section 3, WF08-07).
 
 > **WF08-07 takes no trade action.** It moves no stop, closes or reduces nothing, requests no trade-management action
-> and sends no order. It has no MT5 or broker node and asks nothing of a broker. **Module 09 (trade execution) is not
-> built**; until it is, the positions come from the read-only account mirror.
+> and sends no order. It has no MT5 or broker node and asks nothing of a broker. Module 09 (trade execution, DEMO only,
+> [MODULE_09_EXECUTION.md](MODULE_09_EXECUTION.md)) reports the positions it opens; every other position comes from the
+> read-only account mirror.
 
 ## Where the positions come from
 
 The document's "Request Module 09 Trade Status" reads **Module 07's position records**, which Module 07 fills from its
 position source:
 
-* **Module 09's reports**, once Module 09 exists and reports positions to Module 07.
-* **The account mirror** until then: the open positions of the demo account as the read-only `sync-account` of Module
+* **Module 09's reports** for the positions it opened (it reports fills, changes and closes to Module 07, and in demo
+  mode compares the account with its records on every pass).
+* **The account mirror** for everything else, merged in: the open positions of the demo account as the read-only `sync-account` of Module
   01 last stored them. These are whatever is open on the account, including trades opened by hand in the terminal, and
   they are only as fresh as the collector's last run.
 
@@ -68,9 +70,9 @@ Each event is a fact read from the records, compared with the last status this w
 * **Said once.** A lasting condition (no stop-loss, stale data, a risk lock) is reported when it starts, not on every
   run.
 * **Why a position closed is not guessed.** "Stop-loss reached" and "take-profit reached" are the broker's facts. The
-  account mirror does not supply the reason for a close, so the close is reported without one. Module 09 will report
-  it.
-* **No trade-state calculation and no action.** The document leaves those to Module 09 and the monitoring module;
+  account mirror does not supply the reason for a close, so the close is reported without one. For its own positions
+  Module 09 reports that the position closed at the broker, also without guessing why.
+* **No trade-state calculation and no action.** The document leaves those to Module 09 and the monitoring module (Module 10, not built);
   every trade-management action still needs a person's decision in Module 07.
 * **Off switch.** `trade_monitoring.enabled: false` stops the run at step 3 and makes `record` refuse.
 * **Manual runs.** Trigger WF08-07 with `{"dryRun": true}` (records and notifies nothing), or
