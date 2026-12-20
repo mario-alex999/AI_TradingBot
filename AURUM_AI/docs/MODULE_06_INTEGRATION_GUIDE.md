@@ -42,14 +42,18 @@ Module 07 cannot change limits. Configuration changes go through `PUT /risk/conf
 - n8n **cannot** modify a decision, release a lock without the admin key and a reason, or reach MT5. Setup and starter
   workflows: [N8N_SETUP.md](N8N_SETUP.md).
 
-## Module 09 (execution, future): required behaviour
-Module 06 does not execute, and nothing in it can. A future execution module must:
-1. Execute only an assessment whose decision is PASS, or REVIEW explicitly approved in Module 07.
-2. Call `POST /risk/assessments/{id}/validate` **immediately before** sending an order. Abort if it is not valid.
-3. Use `finalVolume` as the maximum volume. Never increase it, never round it up, never trade without the assessed stop.
-4. Call `POST /risk/assessments/{id}/consume` after the order is placed. This prevents re-use and releases the
-   reservation once the position itself carries the risk.
-5. On failure or abandonment, call `/cancel`.
+## Module 09 (execution, DEMO only): how it uses Module 06
+Module 06 does not execute, and nothing in it can. Module 09 ([MODULE_09_EXECUTION.md](MODULE_09_EXECUTION.md)) is the
+only module that sends orders, and it:
+1. Executes only an assessment whose decision is PASS, or REVIEW explicitly approved in Module 07.
+2. Validates the assessment (`validate_assessment`, the same check as `POST /risk/assessments/{id}/validate`)
+   **immediately before** sending an order, on every pass. It does not send if the assessment is not valid.
+3. Uses `finalVolume` as the maximum volume. It never increases it, never rounds it up (it rounds down to the broker's
+   volume step) and never trades without the assessed stop.
+4. Consumes the assessment right after claiming the request and **before** the single broker call, so the assessment
+   can never be reused, even when the broker's answer is lost. If consuming fails, nothing is sent and the request is
+   rejected.
+5. A request that is rejected or expires before sending leaves the assessment to expire on its own TTL.
 
 ## Dashboard (aurum-frontend)
 The Risk Management page uses only `/api/v1/risk/*` (service `src/services/riskService.ts`, hooks

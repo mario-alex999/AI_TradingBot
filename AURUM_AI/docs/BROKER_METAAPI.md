@@ -14,7 +14,13 @@ backend:
 read paths. It never calls MetaApi's trade, deploy or undeploy endpoints. It refuses REAL and CONTEST accounts on every
 connection. Connect the account to MetaApi with its **investor (read-only) password**, so the broker itself refuses
 any trade. Set `METAAPI_REQUIRE_INVESTOR=true` to make AURUM refuse the connection when MetaApi cannot confirm that
-password was used. Module 09 (execution) is not built, and nothing here places an order.
+password was used. The market-data gateway described here never places an order.
+
+**Module 09 (execution, DEMO only) is the exception, and it is separate code** (`aurum/execution/broker.py`,
+[MODULE_09_EXECUTION.md](MODULE_09_EXECUTION.md)). It ships switched off. To let it place demo orders, the MetaApi
+account must use the demo account's **trading** password and the token must be allowed to trade; then leave
+`METAAPI_REQUIRE_INVESTOR` unset (or `false`), because with the trading password MetaApi no longer reports investor
+mode and the read-only feed would refuse the connection.
 
 ## Set up
 

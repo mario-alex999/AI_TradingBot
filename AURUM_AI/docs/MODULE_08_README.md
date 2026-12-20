@@ -19,7 +19,7 @@ execution decision, and nothing in Module 08 turns AI output into a trade.
 | Registry, executions, events, operations | `registry.py`, `executions.py`, `events.py`, `operations.py` |
 | Module gateway (health of Modules 01–10) | `aurum/orchestration/gateway.py` |
 | HMAC signing, secret status | `aurum/orchestration/security.py` |
-| Worker loop | `aurum/orchestration/worker.py` — `python -m aurum.cli orchestration worker`; every 5 minutes it labels Module 05 signal outcomes (entry reached, target or stop hit) for the AI Signals page; once a trading day is over (then hourly) it merges every MT5 account's closed trades into the bot's overall trade history ([ACCOUNT_API.md](ACCOUNT_API.md)); with `TWELVE_DATA_API_KEY` set it also runs the Module 01 cloud backup price feed ([BACKUP_PRICES.md](BACKUP_PRICES.md)); with `MARKET_DATA_BACKEND=metaapi` it first runs `broker_feed`, which reads the MT5 demo account through MetaApi (prices, account mirror, candles), read-only ([BROKER_METAAPI.md](BROKER_METAAPI.md)); with `FORK_SYNC_TOKEN` and `FORK_SYNC_REPO` set it ends each pass with `fork_sync`, which merges the deploy branch into the fork Vercel deploys from (GitHub only; `aurum-frontend/DEPLOY_VERCEL.md`) |
+| Worker loop | `aurum/orchestration/worker.py` — `python -m aurum.cli orchestration worker`; each pass starts with `execution` (Module 09: picks up approved trades, checks and sends them to the DEMO account, reconciles; does nothing new while `EXECUTION_MODE=off`, [MODULE_09_EXECUTION.md](MODULE_09_EXECUTION.md)); every 5 minutes it labels Module 05 signal outcomes (entry reached, target or stop hit) for the AI Signals page; once a trading day is over (then hourly) it merges every MT5 account's closed trades into the bot's overall trade history ([ACCOUNT_API.md](ACCOUNT_API.md)); with `TWELVE_DATA_API_KEY` set it also runs the Module 01 cloud backup price feed ([BACKUP_PRICES.md](BACKUP_PRICES.md)); with `MARKET_DATA_BACKEND=metaapi` it first runs `broker_feed`, which reads the MT5 demo account through MetaApi (prices, account mirror, candles), read-only ([BROKER_METAAPI.md](BROKER_METAAPI.md)); with `FORK_SYNC_TOKEN` and `FORK_SYNC_REPO` set it ends each pass with `fork_sync`, which merges the deploy branch into the fork Vercel deploys from (GitHub only; `aurum-frontend/DEPLOY_VERCEL.md`) |
 | REST API | `/api/v1/orchestration` — `aurum/api/routes/orchestration.py` |
 | Dashboard | aurum-frontend → *Others → Workflow Orchestration* (8 tabs) |
 | Harmless test workflow | `n8n/workflows/aurum_core_test_echo.json` |
@@ -27,11 +27,15 @@ execution decision, and nothing in Module 08 turns AI output into a trade.
 
 ## What is deliberately NOT built
 
-**Module 09 (trade execution) is not built**, and nothing in AURUM sends an order. WF08-06 and WF08-07 are built up to
-that boundary: WF08-06 verifies and records the execution request Module 07 creates and reports that it is waiting for
-Module 09 (see [MODULE_08_WF08_06.md](MODULE_08_WF08_06.md), *What is left for Module 09*); WF08-07 watches the
-positions Module 07 holds, which come from the read-only account mirror until Module 09 reports them; WF08-09
-reports Module 09 as not deployed. The worker's `broker_feed` step (MetaApi) only reads: it sends GET requests to an allowlist of read paths and cannot reach MetaApi's trade endpoints. All ten Module 08 workflows, WF08-01 to WF08-10, are built (see the table below).
+**n8n never executes a trade.** Module 09 (trade execution, DEMO accounts only, [MODULE_09_EXECUTION.md](MODULE_09_EXECUTION.md))
+is the only part of AURUM that sends orders, and it runs inside the backend as the worker's first step (`execution`),
+not in n8n. It ships switched off (`EXECUTION_MODE=off`). WF08-06 verifies and records the execution request Module 07
+creates and reports whether Module 09 has picked it up (see [MODULE_08_WF08_06.md](MODULE_08_WF08_06.md)); WF08-07
+watches the positions Module 07 holds, from Module 09's reports merged with the read-only account mirror; WF08-09
+reports Module 09 as not deployed while it is switched off and checks `/execution/health` once it is on. No workflow
+has an MT5 or broker node. The worker's `broker_feed` step (MetaApi) only reads: it sends GET requests to an allowlist of
+read paths. Module 10 (monitoring) is not built. All ten Module 08 workflows, WF08-01 to WF08-10, are built (see the
+table below).
 
 ## Built workflows
 

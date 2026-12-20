@@ -10,7 +10,7 @@ flowchart LR
   M07 -- assess / validate / cancel / locks / quote time --> M06[Module 06 risk]
   M07 -- outbox: webhook or pull --> N8N[Module 08 / n8n]
   N8N -- inbound events, service token, never a decision --> M07
-  M07 -- trade.approved_for_execution, trade_management.approved --> M09[Module 09 execution, not built]
+  M07 -- trade.approved_for_execution, trade_management.approved --> M09[Module 09 execution, DEMO only]
   M09 -- results, position.updated --> M07
   M07 -- /statistics, /health, operational events --> M10[Module 10 monitoring]
 ```
@@ -59,20 +59,22 @@ flowchart LR
 - **Inbound.** n8n may post `trade_idea.*` or `position.updated` events. It **cannot** approve, reject or manage: those
   endpoints need a signed-in person, and service tokens never get human-only permissions.
 
-## Module 09: MT5 execution (CONTRACT ONLY, Module 09 not built)
+## Module 09: MT5 execution (DEMO only, see [MODULE_09_EXECUTION.md](../MODULE_09_EXECUTION.md))
 - **Out.**
   - `trade.approved_for_execution` and `trade_management.approved` go to the outbox.
   - The same payloads are in `GET /api/v1/approvals/execution/queue` (service token, `execution:read`), which marks
     them picked up and carries a `payload_hash`.
 - **In.** `POST /api/v1/approvals/execution/results` (`execution:report`) and `position.updated` events.
-- **Tested with** `FakeExecution` in `tests/approvals/m07_harness.py`: submitted, filled and failed reports, plus
-  duplicate and out-of-order reports, and management results.
-- **What Module 09 must do:**
+- **Consumer.** `aurum/execution/service.py` calls the queue and the results endpoint in-process with its own service
+  principal (`execution:read`, `execution:report`), and checks each request with `execution_authorisation()` (approval,
+  approvers, payload hash). Tested end to end in `tests/execution/`; the Module 07 side is also tested with
+  `FakeExecution` in `tests/approvals/m07_harness.py`.
+- **What Module 09 does:**
   - Re-validate with Module 06 immediately before any order.
   - Never exceed `approved_volume`, and always send the stop-loss.
   - Report every outcome with a unique `eventId`.
   - Deduplicate on `idempotency_key` (`exec:<approval id>`).
-- **Until then,** approved requests stay `EXECUTION_PENDING`, the UI says so, and nothing is executed.
+- **While `EXECUTION_MODE=off`** (the default), approved requests stay `EXECUTION_PENDING` and nothing is executed.
 
 ## Module 10: monitoring (CONTRACT ONLY)
 - `GET /approvals/health`: schema readiness, audit-chain verification, the dependency status of Modules 05, 06 and 09,

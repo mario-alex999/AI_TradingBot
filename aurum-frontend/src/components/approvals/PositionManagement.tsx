@@ -25,12 +25,18 @@ const ACTIONS: { id: ManagementAction; label: string; params: { key: string; lab
   { id: 'EMERGENCY_EXIT', label: 'Emergency exit', params: [] },
 ];
 
+const SOURCE_LABEL: Record<string, string> = {
+  module09: 'Module 09',
+  account_mirror: 'account mirror',
+  'module09+account_mirror': 'Module 09 and account mirror',
+};
+
 const actionLabel = (a: string) => ACTIONS.find((x) => x.id === a)?.label ?? a.replace(/_/g, ' ').toLowerCase();
 
 /**
  * Position changes as requests for a person to approve (Module 07). An approved request becomes an instruction for
- * Module 09, which re-checks the position before acting. Module 09 is not built yet, so approved changes wait in its
- * queue; nothing here touches the broker.
+ * Module 09, which re-checks the position before acting (DEMO accounts only; while Module 09 is switched off, approved
+ * changes wait in its queue). Nothing here touches the broker.
  */
 export function PositionManagement() {
   const user = useAuthStore((s) => s.user);
@@ -89,7 +95,7 @@ export function PositionManagement() {
           title="Position management (human approval)"
           subtitle={
             pv
-              ? `Source: ${pv.source === 'module09' ? 'Module 09' : 'account mirror'}${pv.asOf ? ` · updated ${relativeTime(pv.asOf)}` : ''}`
+              ? `Source: ${SOURCE_LABEL[pv.source] ?? pv.source}${pv.asOf ? ` · updated ${relativeTime(pv.asOf)}` : ''}`
               : undefined
           }
           actions={pv?.stale ? <Badge tone="warn">Data may be stale</Badge> : undefined}

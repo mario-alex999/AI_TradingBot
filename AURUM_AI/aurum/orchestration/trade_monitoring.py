@@ -1,8 +1,8 @@
 """WF08-07 Trade Monitoring Orchestrator - the backend half.
 
 Watches the positions AURUM knows about and reports what changed. The positions come from **Module 07's position
-records**: Module 09's reports when it exists, and until then the read-only account mirror that Module 01 fills from
-the demo account (``sync-account``). WF08-07 asks nothing of a broker and never touches MT5.
+records**: Module 09's reports for positions it opened, merged with the read-only account mirror that Module 01 fills
+from the demo account (``sync-account``) for everything else. WF08-07 asks nothing of a broker and never touches MT5.
 
 For every position, on a schedule and after an execution event:
 

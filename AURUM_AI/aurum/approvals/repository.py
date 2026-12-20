@@ -155,10 +155,14 @@ class ApprovalRepository:
                            message=message, approval_id=approval_id, management_request_id=management_request_id,
                            position_id=position_id, recipient_user_id=recipient_user_id, created_at=at))
         s.flush()
+        telegram_added = False                   # Telegram goes to one configured chat: one message, not one per person
         for uid in dict.fromkeys(recipients):
             s.add(NotificationDelivery(notification_id=nid, user_id=uid, channel="in_app", status="delivered", attempts=1,
                                        sent_at=at, created_at=at))
             for ch in ("email", "telegram"):
+                if ch == "telegram" and telegram_added:
+                    continue
+                telegram_added = telegram_added or (ch == "telegram" and bool(channels.get(ch)))
                 if channels.get(ch):
                     s.add(NotificationDelivery(notification_id=nid, user_id=uid, channel=ch, status="pending", attempts=0,
                                                next_attempt_at=at, created_at=at))

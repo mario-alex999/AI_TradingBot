@@ -348,8 +348,10 @@ def test_worker_runs_the_broker_feed_step_first_when_configured(tmp_path, monkey
     monkeypatch.setattr(w, "_outcomes_due", lambda: False)
     monkeypatch.setattr(w, "_history_merge_due", lambda: False)
     monkeypatch.setattr(w, "_health_due", lambda interval: False)
+    monkeypatch.setattr(w, "_execution", lambda: order.append("execution") or {"checked": 0})
     out = w.tick()
-    assert list(out)[0] == "broker_feed" and order == ["broker_feed"]
+    # Module 09 goes first (an approved trade never waits behind the feeds); the broker feed leads the feeds
+    assert list(out)[:2] == ["execution", "broker_feed"] and order == ["execution", "broker_feed"]
 
 
 def test_diagnose_metaapi_reports_each_step(tmp_path):

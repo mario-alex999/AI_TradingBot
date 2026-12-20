@@ -186,7 +186,7 @@ export default function ApprovalsPage() {
       </Card>
       {(dash.data?.data?.recentHandoffs?.length ?? 0) > 0 && (
         <Card>
-          <CardHeader title="Recent execution handoffs" subtitle="Approved trades handed to Module 09. Module 09 is not built yet, so they wait in its queue." />
+          <CardHeader title="Recent execution handoffs" subtitle="Approved trades handed to Module 09, which re-checks each one before sending it to the DEMO account. While Module 09 is switched off they wait in its queue." />
           <CardBody>
             <ul className="divide-y divide-line-soft text-sm">
               {dash.data?.data?.recentHandoffs.map((h) => (

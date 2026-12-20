@@ -443,7 +443,7 @@ export function IntegrationsPanel() {
   ];
   return (
     <Card>
-      <CardHeader title="Integration health" subtitle="Real checks of n8n, the database, the event store and every AURUM module. Modules that are not built yet show as Unknown." />
+      <CardHeader title="Integration health" subtitle="Real checks of n8n, the database, the event store and every AURUM module. Modules that are not built or are switched off show as Unknown." />
       <QueryState query={q}>{(d) => <DataTable caption="Integrations" columns={cols} rows={d.data?.items ?? []} rowKey={(i) => i.integrationId} />}</QueryState>
     </Card>
   );

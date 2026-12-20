@@ -3,10 +3,10 @@
 Module 07 authorises a trade: after a person approves and its own final validation passes, it creates the execution
 request (a row in its queue for Module 09) and publishes ``trade.approved_for_execution``. WF08-06 follows that event.
 
-**Module 09 is not built.** Nothing in AURUM sends an order, and WF08-06 does not either: it calls no broker, no MT5 and
-no execution endpoint, and it creates no execution request. Module 09's contract is that it *reads* Module 07's queue
-and reports back, and that it verifies the approval and the risk assessment itself before any order. Until Module 09
-exists, every hand-off ends as ``awaiting_module_09``.
+**WF08-06 never sends an order.** It calls no broker, no MT5 and no execution endpoint, and it creates no execution
+request. Only Module 09 (``aurum.execution``, DEMO accounts only) places orders: it *reads* Module 07's queue itself,
+verifies the approval and a fresh Module 06 assessment before any order, and reports back. While Module 09 is switched
+off (``EXECUTION_MODE=off``, the default) every hand-off ends as ``awaiting_module_09``.
 
 For each execution request WF08-06:
 
@@ -266,8 +266,8 @@ class TradeHandoff:
     @staticmethod
     def _next(state: str) -> str:
         return {
-            "awaiting_module_09": "The execution request is valid and waits in Module 07's queue. Module 09 is not deployed, "
-                                  "so nothing will be executed.",
+            "awaiting_module_09": "The execution request is valid and waits in Module 07's queue. Module 09 is switched off "
+                                  "(EXECUTION_MODE=off), so nothing will be executed.",
             "awaiting_acknowledgement": "The execution request is valid and waits in Module 07's queue for Module 09 to pick "
                                         "it up. Do not send it again: Module 09 reads the queue itself.",
             "acknowledged": "Module 09 has the execution request. It verifies the approval and the risk assessment itself "

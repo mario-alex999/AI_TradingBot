@@ -62,7 +62,7 @@ SYMBOL_TRADE_MODES = {"SYMBOL_TRADE_MODE_DISABLED": "DISABLED", "SYMBOL_TRADE_MO
 
 # The only paths this gateway may read (relative to the account). Anything else is refused before a request is made.
 _READ_PATHS = [re.compile(p) for p in (
-    r"^$", r"^/account-information$", r"^/orders$", r"^/server-time$",
+    r"^$", r"^/account-information$", r"^/orders$", r"^/positions$", r"^/server-time$",
     r"^/history-deals/time/[^/]+/[^/]+$", r"^/symbols/[^/]+/specification$", r"^/symbols/[^/]+/current-price$",
     r"^/historical-market-data/symbols/[^/]+/timeframes/[^/]+/candles$")]
 

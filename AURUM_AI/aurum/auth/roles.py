@@ -29,6 +29,8 @@ USERS = "users:manage"
 EVENTS_IN = "events:publish"               # service-to-service inbound events
 EXECUTION_REPORT = "execution:report"      # Module 09 reports execution results and positions
 EXECUTION_READ = "execution:read"          # Module 09 reads its execution queue
+EXECUTION_PROTECT = "execution:protect"    # Module 09 kill switch: activate and reset (people only)
+EXECUTION_RESOLVE = "execution:resolve"    # Module 09: settle a request whose broker outcome is unknown (people only)
 ORCH_VIEW = "orchestration:view"           # Module 08 dashboards, registry, executions, events, health, audit
 ORCH_TRIGGER = "orchestration:trigger"     # trigger a registered workflow through the API (people and services)
 ORCH_OPERATE = "orchestration:operate"     # manual trigger, retry, cancel, replay, dead letters, schedule pause/resume
@@ -40,9 +42,10 @@ MT5_LINK = "mt5:link"                      # link one's own MT5 DEMO account aft
 
 ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
     Role.ADMIN: frozenset({VIEW, DECIDE, CREATE_REQUEST, CANCEL, REVALIDATE, MANAGE_REQUEST, MANAGE_DECIDE, EMERGENCY,
-                           POLICY, AUDIT_ALL, USERS, ORCH_VIEW, ORCH_TRIGGER, ORCH_OPERATE, ORCH_MANAGE, MT5_LINK}),
+                           POLICY, AUDIT_ALL, USERS, ORCH_VIEW, ORCH_TRIGGER, ORCH_OPERATE, ORCH_MANAGE, MT5_LINK,
+                           EXECUTION_PROTECT, EXECUTION_RESOLVE}),
     Role.TRADER: frozenset({VIEW, DECIDE, CREATE_REQUEST, CANCEL, REVALIDATE, MANAGE_REQUEST, MANAGE_DECIDE, EMERGENCY,
-                            ORCH_VIEW, ORCH_TRIGGER, ORCH_OPERATE, MT5_LINK}),
+                            ORCH_VIEW, ORCH_TRIGGER, ORCH_OPERATE, MT5_LINK, EXECUTION_PROTECT}),
     Role.REVIEWER: frozenset({VIEW, DECIDE, REVALIDATE, ORCH_VIEW, MT5_LINK}),
     Role.OBSERVER: frozenset({VIEW, ORCH_VIEW, MT5_LINK}),
     Role.SERVICE: frozenset({VIEW, EVENTS_IN, EXECUTION_REPORT, EXECUTION_READ, ORCH_VIEW, ORCH_TRIGGER, ORCH_CALLBACK,
@@ -51,7 +54,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
 
 # Permissions that only a signed-in person may use, whatever a service token's scopes say.
 HUMAN_ONLY = frozenset({DECIDE, CREATE_REQUEST, CANCEL, MANAGE_REQUEST, MANAGE_DECIDE, EMERGENCY, POLICY, USERS, ORCH_OPERATE,
-                        ORCH_MANAGE, MT5_LINK})
+                        ORCH_MANAGE, MT5_LINK, EXECUTION_PROTECT, EXECUTION_RESOLVE})
 
 
 def permissions_for(role: Role, scopes: frozenset[str] | None = None) -> frozenset[str]:

@@ -118,12 +118,29 @@ class Settings(BaseSettings):
     auth_max_failed_logins: int = Field(5, ge=1)
     auth_lockout_minutes: int = Field(15, ge=1)
 
+    # Module 09 - trade execution (DEMO accounts only). Places an order only for a trade a person approved in Module 07,
+    # after Module 06 validates it again. Off by default. "dry_run" runs every check and records the order it would send
+    # without sending it; "demo" sends it to an allow-listed MT5 DEMO account through MetaApi (METAAPI_ACCOUNT_ID). The
+    # MetaApi account must use the trading (master) password; with the investor password the broker refuses every order.
+    execution_mode: Literal["off", "dry_run", "demo"] = "off"
+    execution_allowed_logins: str = ""                       # comma-separated MT5 logins; empty = no account may trade
+    execution_metaapi_token: SecretStr | None = None         # blank = METAAPI_TOKEN (it needs trading permission)
+    execution_max_entry_deviation: float = Field(0.25, gt=0, le=1)  # price may be this share of the stop distance from entry
+    execution_max_wait_minutes: int = Field(10, ge=1, le=240)       # price away from entry this long -> request rejected
+    execution_max_orders_per_day: int = Field(5, ge=1, le=100)      # UTC day; further requests wait, then expire
+    execution_slippage_points: int = Field(20, ge=0, le=1000)
+    execution_quote_max_age_seconds: int = Field(30, ge=2, le=600)  # older broker quote = market closed / feed stale: wait
+    execution_max_spread_fraction: float = Field(0.3, gt=0, le=1)  # spread above this share of the stop distance: wait
+    execution_unknown_review_minutes: int = Field(5, ge=1, le=240)  # unknown outcome not found at the broker -> manual review
+    execution_budget_seconds: float = Field(15, ge=3, le=50)        # hosted worker tick: no new request after this
+
     # Module 07 - human approval. The worker expires requests, hands approved trades to Module 09's queue, dispatches
     # events and delivers notifications. Email is off until SMTP is configured; nothing is ever reported as sent without it.
     approvals_config: Path = Path("config/approvals.yaml")
     approvals_worker_interval_seconds: int = Field(15, ge=2)
     approvals_events_webhook_url: str | None = None
     notify_email_enabled: bool = False
+    notify_telegram_enabled: bool = False                   # also needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID
     smtp_host: str | None = None
     smtp_port: int = Field(587, ge=1, le=65535)
     smtp_username: str | None = None

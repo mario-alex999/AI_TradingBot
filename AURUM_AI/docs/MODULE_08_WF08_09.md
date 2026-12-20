@@ -19,7 +19,7 @@ An API that answers HTTP 200 is not taken as proof that it works. Each service g
 | `NO_CREDENTIALS` | Cannot be checked or used because a key or token is not configured; the result names it | no |
 | `UNKNOWN` | The check itself failed; the result says why | no |
 | `MARKET_CLOSED` | The FX market is closed (Friday 22:00 to Sunday 22:00 UTC), so old data is expected | yes |
-| `NOT_DEPLOYED` | Module 09 is not built yet | yes |
+| `NOT_DEPLOYED` | Module 09 is switched off (`EXECUTION_MODE=off`) | yes |
 | `NOT_USED` | The optional AI provider is not configured | yes |
 
 Every result carries the time of the service's last successful update or run where one exists (`lastSuccessAt`).
@@ -33,7 +33,7 @@ Every result carries the time of the service's last successful update or run whe
 | Database | `SELECT 1`, timed; slower than `database_slow_ms` is `DEGRADED`, no answer is `OFFLINE` |
 | MT5 data service | The time of the last stored complete candle and account snapshot (`STALE` past `market_data_stale_minutes` / `account_stale_minutes` while the market is open; `OFFLINE` if no market data was ever stored) |
 | Modules 01–07 | Each module's own health endpoint, through Module 08's module gateway at `AURUM_INTERNAL_BASE_URL` |
-| Module 09 | `NOT_DEPLOYED` until it exists (optional) |
+| Module 09 | `NOT_DEPLOYED` while `EXECUTION_MODE=off`; otherwise its `/execution/health` (degraded on unknown outcomes, critical discrepancies or an empty allow list) (optional) |
 | AI provider | Whether Module 05's optional AI review is switched on and its API key is set; no paid call is made (optional) |
 
 The overall status is `HEALTHY` when every required service works, `DEGRADED` when the worst problem is a degraded,

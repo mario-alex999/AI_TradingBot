@@ -1253,7 +1253,7 @@
     },
     {
       "parameters": {
-        "content": "## WF08-06 Approved Trade Handoff\nModule 07 authorises a trade and creates the execution request. This workflow follows it: it reads Module 07's verification of the approval and of the request, records the hand-off state once and reports whether Module 09 has acknowledged it. Module 09 is not built, so a valid hand-off ends as waiting. This workflow sends no order, has no MT5 or broker node and creates no execution request.",
+        "content": "## WF08-06 Approved Trade Handoff\nModule 07 authorises a trade and creates the execution request. This workflow follows it: it reads Module 07's verification of the approval and of the request, records the hand-off state once and reports whether Module 09 has acknowledged it. Only Module 09 (DEMO only) places orders; while it is switched off a valid hand-off ends as waiting. This workflow sends no order, has no MT5 or broker node and creates no execution request.",
         "height": 220,
         "width": 620,
         "color": 3

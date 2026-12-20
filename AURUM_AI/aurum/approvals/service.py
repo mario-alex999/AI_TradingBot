@@ -101,6 +101,15 @@ class ApprovalService:
 
     # ==== policy ===============================================================================================================
     def _policy(self, s: Session) -> tuple[Policy, int]:
+        """The active policy. NOTIFY_TELEGRAM_ENABLED=true turns the Telegram channel on whatever the stored policy says, so
+        Telegram alerts work once the bot token, the chat id and that switch are set (docs/MODULE_09_EXECUTION.md)."""
+        p, v = self._stored_policy(s)
+        if getattr(self.settings, "notify_telegram_enabled", False) is True and not p.notifications.channels.get("telegram"):
+            p = p.model_copy(deep=True)
+            p.notifications.channels = {**p.notifications.channels, "telegram": True}
+        return p, v
+
+    def _stored_policy(self, s: Session) -> tuple[Policy, int]:
         got = self.repo.active_policy(s)
         if got is not None:
             return got
@@ -1105,6 +1114,56 @@ class ApprovalService:
                 self._apply_management_result(s, policy, h, status, body, now, who)
             return {"duplicate": False, "event_id": event_id, "execution_request_id": exec_id, "handoff_status": status}
 
+    def execution_authorisation(self, execution_request_id: str) -> dict[str, Any] | None:
+        """Module 09 verifies an execution request directly with Module 07 before acting on it: the hand-off as stored,
+        whether its payload still hashes to the stored hash, and the current state of the approval (or management
+        request) it came from, including the APPROVED decisions. Read-only; it never changes anything. None if unknown."""
+        with self.repo.read() as s:
+            h = s.get(ExecutionHandoff, execution_request_id)
+            if h is None:
+                return None
+            out: dict[str, Any] = {
+                "execution_request_id": h.execution_request_id, "kind": h.kind, "handoff_status": h.status,
+                "payload": h.payload, "payload_hash": h.payload_hash, "hash_ok": stable_hash(h.payload) == h.payload_hash,
+                "account_login": h.account_login, "idempotency_key": h.idempotency_key, "correlation_id": h.correlation_id,
+                "created_at": utc(h.created_at), "approval": None, "management": None}
+            if h.kind == "trade" and h.approval_id:
+                req = s.get(ApprovalRequest, h.approval_id)
+                if req is not None:
+                    decisions = s.execute(select(ApprovalDecision).where(ApprovalDecision.approval_id == req.approval_id)
+                                          .order_by(ApprovalDecision.decided_at)).scalars().all()
+                    out["approval"] = {
+                        "approval_id": req.approval_id, "status": req.status, "idea_id": req.idea_id, "symbol": req.symbol,
+                        "direction": req.direction, "entry": req.entry, "stop_loss": req.stop_loss,
+                        "take_profit": req.take_profit, "position_size": req.position_size,
+                        "risk_assessment_id": req.risk_assessment_id, "risk_decision": req.risk_decision,
+                        "account_login": req.account_login, "decided_at": utc(req.decided_at),
+                        "approvals_required": req.approvals_required,
+                        "approved_by": [d.user_id for d in decisions if d.decision == "APPROVED"],
+                        "rejected": any(d.decision == "REJECTED" for d in decisions)}
+            elif h.kind == "management" and h.management_request_id:
+                r = s.get(TradeManagementRequest, h.management_request_id)
+                if r is not None:
+                    decisions = s.execute(select(TradeManagementDecision).where(
+                        TradeManagementDecision.request_id == r.request_id)).scalars().all()
+                    out["management"] = {
+                        "request_id": r.request_id, "status": r.status, "action": r.action, "params": r.params,
+                        "position_id": r.position_id, "symbol": r.symbol, "account_login": r.account_login,
+                        "approved_by": [d.user_id for d in decisions if d.decision == "APPROVED"]}
+            return jsonable(out)
+
+    def operator_alert(self, *, dedupe_key: str, title: str, message: str, priority: str = "critical",
+                       account_login: str | None = None, approval_id: str | None = None,
+                       management_request_id: str | None = None, position_id: str | None = None) -> str | None:
+        """Module 09 raises an alert for the people who can see the account (in-app, plus email/Telegram when the policy
+        enables them). Deduplicated by key."""
+        with self.repo.write() as s:
+            policy, _ = self._policy(s)
+            return self.repo.notify(s, dedupe_key=dedupe_key, event_type="execution.alert", priority=priority, title=title,
+                                    message=message[:600], at=self.now(), recipients=self._recipients(s, account_login),
+                                    channels=policy.notifications.channels, approval_id=approval_id,
+                                    management_request_id=management_request_id, position_id=position_id)
+
     def _apply_trade_result(self, s: Session, policy: Policy, h: ExecutionHandoff, status: str, body: dict[str, Any],
                             now: datetime, who: Principal) -> None:
         req = self._load(s, h.approval_id)
@@ -1156,43 +1215,51 @@ class ApprovalService:
         s.flush()
 
     def positions(self, who: Principal | None = None) -> dict[str, Any]:
-        """Positions with their source and age. Module 09 positions win when it has reported any; otherwise the read-only
-        account mirror is used and labelled as such. Nothing is fabricated: missing prices are shown as unavailable."""
+        """Positions with their source and age. Positions Module 09 opened (source ``module09``) are kept current by Module
+        09's position sync; every other position comes from the read-only account mirror and is labelled as such. The
+        mirror never overwrites a Module 09 position. Nothing is fabricated: missing prices are shown as unavailable."""
         now = self.now()
         with self.repo.read() as s:
             m09 = s.execute(select(ManagedPosition).where(ManagedPosition.source == "module09",
                                                           ManagedPosition.status != "CLOSED")).scalars().all()
-        source, as_of, error = "module09", None, None
-        rows: list[dict[str, Any]]
-        if m09:
-            rows = [self._position_dict(p) for p in m09]
-            as_of = max((p.source_updated_at for p in m09 if p.source_updated_at), default=None)
-        elif self.position_source is not None:
-            source = self.position_source.name
+            m09_rows = [self._position_dict(p) for p in m09]
+            m09_ids = set(s.execute(select(ManagedPosition.position_id).where(ManagedPosition.source == "module09")).scalars())
+        m09_as_of = max((p.source_updated_at for p in m09 if p.source_updated_at), default=None)
+        mirror_rows: list[dict[str, Any]] = []
+        source, as_of, error = ("module09" if m09_rows else "none"), m09_as_of, None
+        if self.position_source is not None:
+            name = self.position_source.name
             try:
-                raw, as_of = self.position_source.positions(now)
+                raw, mirror_as_of = self.position_source.positions(now)
                 with self.repo.write() as s:
                     seen = set()
                     for p in raw:
-                        self._upsert_position(s, {**p, "source_updated_at": as_of}, source, now)
                         seen.add(p["position_id"])
-                    for gone in s.execute(select(ManagedPosition).where(ManagedPosition.source == source,
+                        if p["position_id"] in m09_ids:
+                            continue                     # Module 09 keeps its own positions current
+                        self._upsert_position(s, {**p, "source_updated_at": mirror_as_of}, name, now)
+                    for gone in s.execute(select(ManagedPosition).where(ManagedPosition.source == name,
                                                                         ManagedPosition.status != "CLOSED")).scalars():
                         if gone.position_id not in seen:
                             gone.status, gone.updated_at = "CLOSED", now
-                    rows = [self._position_dict(p) for p in s.execute(select(ManagedPosition).where(
-                        ManagedPosition.source == source, ManagedPosition.status != "CLOSED")).scalars()]
+                    mirror_rows = [self._position_dict(p) for p in s.execute(select(ManagedPosition).where(
+                        ManagedPosition.source == name, ManagedPosition.status != "CLOSED")).scalars()]
+                source = f"module09+{name}" if m09_rows and mirror_rows else (name if not m09_rows else "module09")
+                as_of = mirror_as_of if not m09_rows else (min(t for t in (m09_as_of, mirror_as_of) if t) if (m09_as_of or mirror_as_of) else None)
             except Exception as exc:  # noqa: BLE001 - shown as unavailable, never guessed
-                rows, error = [], f"Position source unavailable: {type(exc).__name__}"
-        else:
-            rows, source, error = [], "none", "No position source is configured."
+                error = f"Position source unavailable: {type(exc).__name__}"
+                if not m09_rows:
+                    source = name
+        elif not m09_rows:
+            error = "No position source is configured."
+        rows = m09_rows + mirror_rows
         if who is not None:
             rows = [r for r in rows if who.may_access_account(r.get("account_login"))]
         age = (now - as_of).total_seconds() if as_of else None
         return {"source": source, "as_of": as_of, "age_seconds": age, "stale": age is None or age > 300, "error": error,
                 "note": None if source == "module09" else
-                "Module 09 is not built yet. Positions come from the read-only account mirror (sync-account) and are only "
-                "as fresh as its last run.", "positions": rows}
+                "Positions Module 09 opened are kept up to date by Module 09. Other positions come from the read-only account "
+                "mirror and are only as fresh as its last run.", "positions": rows}
 
     @staticmethod
     def _position_dict(p: ManagedPosition) -> dict[str, Any]:
@@ -1353,7 +1420,7 @@ class ApprovalService:
             out["volume"] = str(pos["volume"])
             impl["effect"] = "closes the whole position at market"
         elif action in ("CANCEL_PENDING_ORDER", "MODIFY_PENDING_ORDER"):
-            raise ApprovalError(422, "NOT_AVAILABLE", "No position source reports pending orders yet (Module 09 is not built), "
+            raise ApprovalError(422, "NOT_AVAILABLE", "Managing pending orders is not supported yet (Module 09 only places market orders), "
                                                       "so pending orders cannot be managed here.")
         return out, impl
 
@@ -2165,7 +2232,12 @@ class ApprovalService:
         except Exception as exc:  # noqa: BLE001
             deps["module_06"] = {"ok": False, "detail": type(exc).__name__}
         deps["module_05"] = {"ok": self.ideas is not None}
-        deps["module_09"] = {"ok": False, "detail": "Not built. Handoffs wait in the execution queue; nothing is executed."}
+        mode = str(getattr(self.settings, "execution_mode", "off") or "off")
+        deps["module_09"] = {"ok": mode == "demo", "mode": mode, "detail": {
+            "off": "Execution is switched off (EXECUTION_MODE=off). Hand-offs wait in the execution queue; nothing is executed.",
+            "dry_run": "Dry run (EXECUTION_MODE=dry_run): Module 09 checks hand-offs and records the order it would send, "
+                       "but sends nothing.",
+            "demo": "Module 09 executes approved trades on allow-listed DEMO accounts."}.get(mode, mode)}
         with self.repo.read() as s:
             pending_out = s.execute(select(func.count()).select_from(_outbox()).where(_outbox().status == "pending")).scalar_one()
             dead = s.execute(select(func.count()).select_from(_outbox()).where(_outbox().status == "dead")).scalar_one()

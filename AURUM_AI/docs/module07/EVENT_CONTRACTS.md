@@ -61,8 +61,9 @@ account_reference`. Prices are strings. There is no evidence text and no persona
 status, reason, position_snapshot`.
 
 ## Module 09 contract (execution)
-Module 09 does not exist yet. The contract is implemented and tested with a labelled test adapter
-(`FakeExecution` in `tests/approvals/m07_harness.py`). **No real execution has been integrated.**
+Module 09 ([../MODULE_09_EXECUTION.md](../MODULE_09_EXECUTION.md), DEMO accounts only) consumes this contract. It is
+tested against the real Module 07 service with a mock broker (`tests/execution/`) and, on the Module 07 side, with the
+labelled `FakeExecution` adapter. It has not yet run against a real broker account.
 
 ### Execution request (`trade.approved_for_execution`, also in `GET /approvals/execution/queue`)
 ```json

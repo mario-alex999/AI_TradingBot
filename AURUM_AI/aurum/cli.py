@@ -483,6 +483,10 @@ from aurum.mt5link.cli import mt5_slots_app  # noqa: E402 - per-person MT5 links
 
 app.add_typer(mt5_slots_app, name="mt5-slots")
 
+from aurum.execution.cli import execution_app  # noqa: E402 - Module 09: python -m aurum.cli execution ...
+
+app.add_typer(execution_app, name="execution")
+
 backup_app = typer.Typer(help="Cloud backup price feed (Twelve Data), used while the MT5 PC sends no prices.")
 app.add_typer(backup_app, name="backup-prices")
 
