@@ -43,6 +43,13 @@ const DETAIL_ROUTES = (over: Record<string, unknown> = {}, extra: Record<string,
   ...extra,
 });
 
+const PRICE = (over: Record<string, unknown> = {}) => ({
+  approvalId: 'ap-1', symbol: 'EURUSD', direction: 'BUY', status: 'UNDER_REVIEW', priceSide: 'ask', bid: 1.0859, ask: 1.086, price: 1.086,
+  at: 'x', ageSeconds: 2, source: 'broker_live', fresh: true, maxAgeSeconds: 120, pipSize: 0.0001, pipUnit: 'pips', entry: 1.085,
+  stopLoss: 1.083, takeProfit: 1.09, toEntry: 0.001, toStop: 0.003, toTarget: 0.004, toEntryPips: 10, toStopPips: 30, toTargetPips: 40,
+  state: 'waiting_for_entry', reached: null, checkedAt: 'x', ...over,
+});
+
 const renderDetail = () =>
   renderWithProviders(
     <Routes>
@@ -168,6 +175,36 @@ describe('Module 07 approvals', () => {
     expect(btn).toBeDisabled();
     expect(btn).toHaveAttribute('title', expect.stringMatching(/blocked trade can never be approved/));
     expect(screen.getByRole('alert')).toHaveTextContent(/cannot be approved by anyone/);
+  });
+
+  it('shows the live price with its distance from the entry, stop-loss and take-profit', async () => {
+    mockApi(DETAIL_ROUTES({}, { 'GET /approvals/ap-1/price': PRICE() }));
+    renderDetail();
+    const box = await screen.findByTestId('live-price');
+    expect(box).toHaveTextContent('1.08600');
+    expect(box).toHaveTextContent('10.0 pips');
+    expect(box).toHaveTextContent('30.0 pips');
+    expect(box).toHaveTextContent('40.0 pips');
+    expect(box).toHaveTextContent(/2 s · live from the broker/);
+    expect(screen.getByRole('button', { name: /Approve…/ })).toBeEnabled();
+  });
+
+  it('blocks approval and says why when the price already reached the stop-loss', async () => {
+    const message = 'The price reached the stop-loss (1.083) before approval: ask 1.08290 at 10:05:00 UTC.';
+    mockApi(
+      DETAIL_ROUTES({}, {
+        'GET /approvals/ap-1/price': PRICE({
+          price: 1.0829, ask: 1.0829, bid: 1.0828, toStop: -0.0001, toStopPips: -1, state: 'stop_passed',
+          reached: { level: 'stop_loss', levelPrice: 1.083, price: 1.0829, side: 'ask', at: 'x', source: 'test', message },
+        }),
+      }),
+    );
+    renderDetail();
+    expect(await screen.findByText(new RegExp('before approval: ask 1.08290'))).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Approve…/ })).toHaveAttribute('title', 'The price already reached the stop-loss or take-profit'),
+    );
+    expect(screen.getByRole('button', { name: /Approve…/ })).toBeDisabled();
   });
 
   it('requires a reason to reject, and an explanation for "other"', async () => {

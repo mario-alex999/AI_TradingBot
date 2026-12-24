@@ -9,6 +9,7 @@ import {
   createManagementRequest,
   decideManagement,
   getApproval,
+  getApprovalPrice,
   getDashboard,
   getEvidence,
   getHistory,
@@ -35,6 +36,7 @@ function useOpts() {
 }
 
 const POLL_MS = 15_000;
+const PRICE_POLL_MS = 3_000;
 
 export function useApprovalDashboard() {
   const { mock } = useOpts();
@@ -58,6 +60,18 @@ export function useApprovalDetail(id: string | undefined) {
     queryFn: ({ signal }) => getApproval({ mock, signal }, id ?? ''),
     enabled: !!id,
     refetchInterval: POLL_MS,
+  });
+}
+
+/** The live price for the approval screen. Polled every few seconds while the request is still open. */
+export function useApprovalPrice(id: string | undefined, open: boolean) {
+  const { mock } = useOpts();
+  return useQuery({
+    queryKey: ['approvals', 'price', mock, id],
+    queryFn: ({ signal }) => getApprovalPrice({ mock, signal }, id ?? ''),
+    enabled: !!id,
+    refetchInterval: open ? PRICE_POLL_MS : false,
+    retry: false,
   });
 }
 

@@ -3,9 +3,10 @@ import { AlertTriangle, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/common/Button';
 import { formatCurrency, formatNumber, formatPercent } from '@/utils/format';
 import { newRequestId } from '@/services/approvalService';
-import type { ApprovalRequest, ApproveBody, ModifyBody, RejectBody } from '@/types/approvals';
+import type { ApprovalPrice, ApprovalRequest, ApproveBody, ModifyBody, RejectBody } from '@/types/approvals';
+import { LivePrice } from './LivePrice';
 import { Countdown, Field, Modal, ProblemList } from './ApprovalBits';
-import { errorProblems, priceDigits } from '@/utils/approvals';
+import { deadTradeReason, errorProblems, priceDigits } from '@/utils/approvals';
 
 const str = (v: number | null | undefined) => (v === null || v === undefined ? null : String(v));
 
@@ -21,10 +22,12 @@ export function ApproveDialog({
   onSubmit,
   pending,
   error,
+  price,
 }: {
   open: boolean;
   request: ApprovalRequest;
   evidenceHash: string | null;
+  price?: ApprovalPrice | null;
   onClose: () => void;
   onSubmit: (b: ApproveBody) => void;
   pending: boolean;
@@ -38,7 +41,10 @@ export function ApproveDialog({
   const d = priceDigits(request.symbol);
   const warnings = request.riskWarnings ?? [];
   const allAcked = warnings.every((w) => acks.includes(w.ruleId));
-  const reason = !evidenceHash
+  const dead = deadTradeReason(price);
+  const reason = dead
+    ? 'The price already reached the stop-loss or take-profit'
+    : !evidenceHash
     ? 'Open and review the evidence first'
     : evidenceHash !== request.evidenceHash
       ? 'The evidence changed: review the current evidence'
@@ -89,6 +95,10 @@ export function ApproveDialog({
         <Field label="Maximum loss at stop" strong>{formatCurrency(request.riskAmount)} ({formatPercent(request.riskPct)})</Field>
         <Field label="Risk decision (Module 06)">{request.riskDecision}</Field>
       </dl>
+      <div className="mt-3">
+        <p className="mb-1 text-xs font-medium text-ink-muted">Price right now</p>
+        <LivePrice price={price} compact />
+      </div>
       {warnings.length > 0 && (
         <fieldset className="mt-3 rounded-md border border-warn/40 bg-warn-faint p-3">
           <legend className="flex items-center gap-1 px-1 text-xs font-semibold text-warn">

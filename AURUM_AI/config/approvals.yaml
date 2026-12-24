@@ -19,6 +19,7 @@ review:
   risk_review_policy: acknowledge
   risk_max_age_seconds: 300         # older assessments must be revalidated before approval
   market_data_max_age_seconds: 120  # quote age allowed at approval and handoff (outside market hours approval is refused)
+  close_when_price_passes_levels: true  # close an open request once the price reaches its stop-loss or take-profit
   require_comment_on_approve: false
   rejection_reason_required: true
   rejection_reasons:

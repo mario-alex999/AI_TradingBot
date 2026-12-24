@@ -76,6 +76,9 @@ approval.approved / rejected / expired / invalidated / cancelled / modification_
 deployment runs no such worker, so overdue requests would stay open and WF08-05 would never see an expiry. With
 `expire_overdue_requests: true` the Module 08 tick calls Module 07's own `expire_due` first (step `approval_expiry`).
 Module 07 still decides what expires; an approved request is never touched. The hosted demo has this switched on.
+The same pass also closes open requests whose price already reached their stop-loss or take-profit (Module 07's
+`close_dead_requests`, reported as `price_closed`; see [module07/APPROVAL_STATE_MACHINE.md](module07/APPROVAL_STATE_MACHINE.md)).
+Those publish `approval.invalidated`, which WF08-05 records like any other outcome (nothing is executed).
 Module 07's hand-off retry (`handoff_due`) is not run from the tick: an approval whose immediate hand-off was
 deferred waits for a Module 07 worker.
 

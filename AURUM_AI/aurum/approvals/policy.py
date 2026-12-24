@@ -47,6 +47,8 @@ class ReviewPolicy(_Strict):
     risk_review_policy: Literal["acknowledge", "block"] = "acknowledge"
     risk_max_age_seconds: int = Field(300, ge=10)
     market_data_max_age_seconds: int = Field(120, ge=5)
+    # close an open request (INVALIDATED, with the reason) once the price reaches its stop-loss or take-profit
+    close_when_price_passes_levels: bool = True
     require_comment_on_approve: bool = False
     rejection_reason_required: bool = True
     rejection_reasons: list[str] = Field(default_factory=lambda: ["trader_discretion", "other"])

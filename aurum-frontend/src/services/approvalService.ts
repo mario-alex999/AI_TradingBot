@@ -6,6 +6,7 @@ import type {
   ApprovalDetail,
   ApprovalPage,
   ApprovalPolicyView,
+  ApprovalPrice,
   ApprovalRequest,
   ApproveBody,
   AuditRow,
@@ -53,6 +54,9 @@ export const getApproval = (o: RequestOptions, id: string): Promise<Sourced<Appr
 
 export const getEvidence = (o: RequestOptions, id: string): Promise<Sourced<Evidence | null>> =>
   resolveSource(o, () => null, (signal) => apiGet<Evidence>(`/approvals/${enc(id)}/evidence`, { signal }));
+
+export const getApprovalPrice = (o: RequestOptions, id: string): Promise<Sourced<ApprovalPrice | null>> =>
+  resolveSource(o, () => null, (signal) => apiGet<ApprovalPrice>(`/approvals/${enc(id)}/price`, { signal }));
 
 export const getHistory = (o: RequestOptions, id: string): Promise<Sourced<{ items: AuditRow[] } | null>> =>
   resolveSource(o, () => null, (signal) => apiGet<{ items: AuditRow[] }>(`/approvals/${enc(id)}/history`, { signal }));

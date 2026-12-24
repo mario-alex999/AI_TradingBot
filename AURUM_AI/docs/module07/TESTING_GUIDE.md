@@ -21,15 +21,16 @@ Tests use SQLite templates, so they need no database server, network, MT5 or rea
 | `test_state_machine.py` | 246 | Every (from, to) pair for approvals and management. Terminal states. Unknown statuses |
 | `test_approval_rules.py` | 25 | The 14 approval checks, BLOCK never approvable, confirmation mismatch, stale evidence or version, multi-person, idempotent retries, forward-only execution results |
 | `test_intake.py` | 16 | Payload validation, Decimal conversion, SL/TP sides, duplicates, versions, Module 05 normalisation |
-| `test_management_worker_failures.py` | 19 | Management actions and validation, emergency phrase, stop widening, worker ticks, outbox retry and dead letter, email and Telegram retries, `NOTIFY_TELEGRAM_ENABLED` turning Telegram on with one message per alert, `not_configured`, Module 06 outage at handoff |
+| `test_management_worker_failures.py` | 20 | Management actions and validation, emergency phrase, stop widening, worker ticks, outbox retry and dead letter, email and Telegram retries, `NOTIFY_TELEGRAM_ENABLED` turning Telegram on with one message per alert, `not_configured`, Module 06 outage at handoff |
 | `test_api_security.py` | 14 | Sign-in required, wrong password and lockout, httpOnly cookie and CSRF, idle timeout, logout, observer cannot decide, service token cannot approve even with the scope, structured BLOCK error, camelCase read-only detail, Module 09 contract endpoints and inbound events, management and dashboard endpoints, notifications merge, decision rate limit (429), SSE stream delivers camelCase outbox events |
 | `test_e2e_scenarios.py` | 13 | The 10 end-to-end scenarios of the specification (S1–S10), plus a fresh live broker price covering a paused stored feed, old, future or missing live prices still blocking, and a failing live source falling back to the stored quote |
-| `test_live_quote_wiring.py` | 2 | The live broker price is used only with MetaApi configured, read from the shared quote cache |
+| `test_live_quote_wiring.py` | 3 | The live broker price (time, and bid/ask for the price check) is used only with MetaApi configured, read from the shared quote cache |
+| `test_price_levels.py` | 11 | A request whose price reached its stop-loss or take-profit is closed on the expiry pass (current price or a stored tick since the request opened) and refused and closed at approve (`PRICE_PASSED_LEVEL`); BUY judged on the ask and SELL on the bid like Module 09; healthy, stale, missing or failing prices close nothing; the policy switch keeps the request open but still refuses approval; the approval-screen price view and its distances; `MarketPrices` on a real database |
 | `test_integration_module06.py` | 8 | **Real Module 06 `RiskService`**: PASS flow, lock blocks approval, revalidation frees the reservation, BLOCK on a bad stop, WF08-03 screenings released before Module 07's own assessments (with and without `supersedes`, and at a later revalidation), a live assessment that is not a screening still blocks (R047) |
 | `test_migration.py` | 3 | The SQL matches the models. Trigger pairs match `states.py`. Additive only. **PostgreSQL** state-machine and append-only enforcement (needs `AURUM_TEST_DATABASE_URL`) |
 | `test_n8n_workflows.py` | 3 | Shipped n8n workflows are inactive, read-only and free of secrets |
 | `test_smoke.py` | 1 | Import and wiring |
-| **Total** | **349** | |
+| **Total** | **363** | |
 
 Concurrency is tested with real threads racing on the same request against one database:
 - two people approving at once (`test_s5_…`): exactly one decision, and one `trade.approved_for_execution` event;
@@ -59,7 +60,7 @@ npx eslint src --max-warnings=0  # lint
 npx vitest run                   # all tests
 npx vitest run src/test/approvals.test.tsx
 ```
-`src/test/approvals.test.tsx` has 10 tests:
+`src/test/approvals.test.tsx` has 13 tests:
 - server sign-in (and that the password is not kept in the browser);
 - the wrong-password message;
 - the demo fallback when the backend is down;
@@ -69,8 +70,11 @@ npx vitest run src/test/approvals.test.tsx
   the exact values are sent;
 - every failed server check is shown;
 - BLOCK can never be approved;
+- the **Live price** card shows the price with its distance to the entry, stop-loss and take-profit;
+- Approve is disabled, with the reason, once the price reached the stop-loss;
 - reject needs a reason (and a comment for "other");
-- observers get no decision controls.
+- observers get no decision controls;
+- evidence values are shown without padding, with their unit.
 
 ## Known gaps in automated coverage
 - Line coverage is not measured: no coverage tool is installed in the project environment, and it could not be
