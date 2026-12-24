@@ -312,6 +312,69 @@ def test_broker_feed_stores_prices_account_and_candles_without_files(tmp_path):
     assert {r.method for r in fake.requests} == {"GET"}
 
 
+def _pc_price(eng, seconds_ago: float, symbol: str = "EURUSD", run_id: str = "stream-pc") -> None:
+    """A price stored by the Windows PC collector (stream-ticks), ``seconds_ago`` before NOW."""
+    from aurum.database.repository import Repository
+    repo = Repository(eng)
+    iid = repo.instrument_id(symbol) or repo.upsert_instrument(symbol, symbol + "m", "forex", symbol)
+    with session_scope(eng) as ses:
+        ses.add(MarketTick(instrument_id=iid, ts_utc=NOW - timedelta(seconds=seconds_ago + 1), bid=1.1, ask=1.1001,
+                           broker_symbol=symbol + "m", mt5_time_msc=0, source="mt5", collection_run_id=run_id,
+                           ingested_at=NOW - timedelta(seconds=seconds_ago)))
+
+
+def _feed(eng, s, fake, at=NOW):
+    return BrokerFeed(eng, s, gateway_factory=lambda st: MetaApiGateway(st, transport=httpx.MockTransport(fake)),
+                      clock=lambda: at)
+
+
+def test_broker_feed_stands_by_while_the_pc_collector_is_running(tmp_path):
+    s = settings_for(tmp_path)
+    eng = engine_from_settings(s)
+    init_database(eng)
+    fake = FakeMetaApi()
+    assert _feed(eng, s, fake).run()["outcome"] == "updated"       # PC quiet: the feed did prices, account, candles
+    with session_scope(eng) as ses:
+        assert all(t.collection_run_id.startswith("feed-") for t in ses.execute(select(MarketTick)).scalars())
+    fake.requests.clear()
+    _pc_price(eng, 30)                                             # the PC is back: it stored a price 30 s ago
+    out = _feed(eng, s, fake).run()
+    assert out["outcome"] == "standby" and out["pcLastPriceSecondsAgo"] == 30, out
+    assert fake.requests == []                                     # candles fresh: MetaApi is not even contacted
+
+
+def test_broker_feed_fills_in_only_overdue_candles_while_the_pc_sends_prices(tmp_path):
+    s = settings_for(tmp_path)
+    eng = engine_from_settings(s)
+    init_database(eng)
+    _pc_price(eng, 20)                                             # PC prices flowing, but no candles stored at all
+    fake = FakeMetaApi()
+    out = _feed(eng, s, fake).run()
+    assert out["outcome"] == "updated" and out["standby"] == {"pcLastPriceSecondsAgo": 20}, out
+    assert out["ticks"] == 0 and "account" not in out              # prices and account left to the PC
+    assert out["candles"]["collected"] and all(v["status"] == "success" for v in out["candles"]["collected"].values())
+    with session_scope(eng) as ses:
+        assert ses.execute(select(AccountSnapshot)).first() is None
+        runs = {c.collection_run_id for c in ses.execute(select(MarketCandle)).scalars()}
+        assert runs and all(r.startswith("feed-") and len(r) <= 36 for r in runs)
+        ticks = ses.execute(select(MarketTick)).scalars().all()
+        assert all(t.collection_run_id == "stream-pc" or t.collection_run_id.startswith("feed-") for t in ticks)
+
+
+def test_broker_feed_takes_over_when_the_pc_goes_quiet_or_standby_is_off(tmp_path):
+    s = settings_for(tmp_path)
+    eng = engine_from_settings(s)
+    init_database(eng)
+    _pc_price(eng, 181)                                            # last PC price just over the 180 s standby window
+    out = _feed(eng, s, FakeMetaApi()).run()
+    assert out["outcome"] == "updated" and "standby" not in out and out["ticks"] == 2
+    assert out["account"]["login"] == 12345678
+    s0 = settings_for(tmp_path, metaapi_feed_standby_seconds=0)
+    _pc_price(eng, 5, symbol="GBPUSD")
+    out = _feed(eng, s0, FakeMetaApi(), at=NOW + timedelta(seconds=1)).run()
+    assert "standby" not in out and "account" in out               # 0 = always run, even with the PC sending
+
+
 def test_broker_feed_refuses_a_real_account_and_stores_nothing(tmp_path):
     s = settings_for(tmp_path)
     eng = engine_from_settings(s)

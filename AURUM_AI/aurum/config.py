@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     metaapi_feed_deadline_seconds: float = Field(40, ge=10, le=55)  # hosted API: no MetaApi request after this
     metaapi_candle_timeout_seconds: float = Field(4, gt=0, le=60)   # hosted API: per candle request attempt
     metaapi_candle_retries: int = Field(2, ge=0, le=5)                # hosted API: new-connection retries on timeout
+    metaapi_feed_standby_seconds: float = Field(180, ge=0, le=86400)  # hosted API: stand by while the PC stored a price this recently (0 = always run)
     metaapi_live_quotes: bool = True                         # quotes/stream read the live MetaApi price (read-only)
     metaapi_live_quote_seconds: float = Field(2, ge=1, le=60)  # at most one live read per this many seconds
 
