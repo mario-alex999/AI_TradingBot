@@ -7,6 +7,7 @@ export type ExecState =
   | 'WAITING'
   | 'DRY_RUN_READY'
   | 'SUBMITTING'
+  | 'PLACED'
   | 'UNKNOWN'
   | 'MANUAL_REVIEW'
   | 'FILLED'
@@ -14,12 +15,13 @@ export type ExecState =
   | 'ACCEPTED'
   | 'MODIFIED'
   | 'CLOSED'
+  | 'CANCELLED'
   | 'REJECTED'
   | 'EXPIRED'
   | 'FAILED';
 
 /** Outcomes a person may record after checking the account by hand (MANUAL_REVIEW only). */
-export const RESOLVE_OUTCOMES: ExecState[] = ['FILLED', 'PARTIALLY_FILLED', 'ACCEPTED', 'MODIFIED', 'CLOSED', 'FAILED'];
+export const RESOLVE_OUTCOMES: ExecState[] = ['FILLED', 'PARTIALLY_FILLED', 'CANCELLED', 'MODIFIED', 'CLOSED', 'FAILED'];
 
 export interface ExecHealth {
   status: 'ok' | 'degraded' | 'not_ready' | string;
@@ -151,6 +153,7 @@ export interface ExecRequest {
   symbol: string | null;
   brokerSymbol: string | null;
   action: string;
+  /** BUY_LIMIT | SELL_LIMIT for new trades (never a market order); MODIFY / CLOSE / CLOSE_PARTIAL for position changes. */
   orderType: string | null;
   requestedVolume: string | null;
   volume: string | null;
@@ -172,6 +175,12 @@ export interface ExecRequest {
   reportedStatus: string | null;
   reportedAt: string | null;
   updatedAt: string | null;
+  /** When AURUM cancels a resting limit order that has not filled (the idea expiry, capped by EXECUTION_LIMIT_MAX_HOURS). */
+  orderExpiresAt?: string | null;
+  cancelReason?: string | null;
+  cancelRequestedAt?: string | null;
+  cancelRequestedBy?: string | null;
+  orderMissingSince?: string | null;
 }
 
 export interface ExecTransition {

@@ -67,15 +67,22 @@ export function ApproveDialog({
     });
 
   return (
-    <Modal open={open} title={`Approve ${request.direction === 'BUY' ? 'buy' : 'sell'} ${request.symbol}?`} onClose={onClose} wide>
+    <Modal open={open} title={`Approve ${request.direction === 'BUY' ? 'buy' : 'sell'} limit order on ${request.symbol}?`} onClose={onClose} wide>
       <p className="text-sm text-ink-muted">
         Approving sends an execution request to Module 09, which checks the risk again before any order. Expires in{' '}
         <Countdown expiresAt={request.expiresAt} />.
       </p>
+      <p className="mt-2 rounded-md border border-gold/40 bg-gold/5 px-3 py-2 text-sm text-ink" data-testid="limit-order-note">
+        You are approving a <strong>{request.direction} LIMIT</strong> order at <span className="num">{formatNumber(request.entry, d)}</span>, never
+        a market order. It waits at the broker with the stop-loss and take-profit attached and fills only if the price reaches the entry. AURUM
+        cancels it if the trade idea expires, the take-profit is reached first, or you press <strong>Stop execution</strong>. If the price is
+        already past the entry, AURUM waits for it to come back instead of buying or selling at market.
+      </p>
       <dl className="mt-3 rounded-md border border-line bg-base-card px-3 py-1">
         <Field label="Instrument" strong>{request.symbol}</Field>
         <Field label="Direction" strong>{request.direction}</Field>
-        <Field label="Entry">{formatNumber(request.entry, d)}</Field>
+        <Field label="Order type" strong>{request.direction} LIMIT (pending order)</Field>
+        <Field label="Entry (limit price)">{formatNumber(request.entry, d)}</Field>
         <Field label="Stop-loss">{formatNumber(request.stopLoss, d)}</Field>
         <Field label="Take-profit">{formatNumber(request.takeProfit, d)}</Field>
         <Field label="Position size (lots)" strong>{request.positionSize == null ? 'Not sized' : formatNumber(request.positionSize, 2)}</Field>
@@ -108,7 +115,7 @@ export function ApproveDialog({
       <textarea id="approve-comment" className="field mt-1 h-16 w-full" maxLength={2000} value={comment} onChange={(e) => setComment(e.target.value)} />
       <label className="mt-3 flex items-start gap-2 text-sm text-ink">
         <input type="checkbox" className="mt-1 accent-gold" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-        <span>I have reviewed the evidence and risk, and I approve this trade with the parameters shown above.</span>
+        <span>I have reviewed the evidence and risk, and I approve this limit order with the parameters shown above.</span>
       </label>
       {!!error && <div className="mt-3"><ProblemList title="The trade was not approved" problems={errorProblems(error)} /></div>}
       <div className="mt-5 flex justify-end gap-2">
@@ -116,7 +123,7 @@ export function ApproveDialog({
           Cancel
         </Button>
         <Button variant="primary" icon={<ShieldCheck className="h-4 w-4" aria-hidden />} disabled={!!reason || pending} disabledReason={reason} loading={pending} onClick={submit}>
-          Approve trade
+          Approve limit order
         </Button>
       </div>
     </Modal>

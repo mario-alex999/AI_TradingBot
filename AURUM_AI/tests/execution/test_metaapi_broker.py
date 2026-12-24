@@ -65,10 +65,17 @@ class FakeMetaApi:
                  "currentPrice": 1.101, "stopLoss": 1.095, "takeProfit": 1.11, "unrealizedProfit": 10, "magic": 909090,
                  "clientId": "AU0123456789ABCDEF", "comment": "AURUM", "time": "2026-12-20T09:00:00.000Z"},
                 {"symbol": "no id, skipped"}])
+        if rest.startswith("/history-orders/time/"):
+            return httpx.Response(200, json=[
+                {"id": "777", "symbol": "EURUSDm", "state": "ORDER_STATE_EXPIRED", "clientId": "AU0123456789ABCDEF",
+                 "doneTime": "2026-12-20T10:00:00.000Z"}, {"state": "no id, skipped"}])
         if rest == "/symbols/EURUSDm/specification":
             return httpx.Response(200, json={"symbol": "EURUSDm", "digits": 5, "point": 0.00001, "minVolume": 0.01,
                                              "maxVolume": 200, "volumeStep": 0.01, "stopsLevel": 10, "freezeLevel": 5,
-                                             "tradeMode": "SYMBOL_TRADE_MODE_FULL", "contractSize": 100000})
+                                             "tradeMode": "SYMBOL_TRADE_MODE_FULL", "contractSize": 100000,
+                                             "allowedOrderTypes": ["SYMBOL_ORDER_MARKET", "SYMBOL_ORDER_LIMIT"],
+                                             "allowedExpirationModes": ["SYMBOL_EXPIRATION_GTC",
+                                                                        "SYMBOL_EXPIRATION_SPECIFIED"]})
         return httpx.Response(404, json={"message": "unknown"})
 
 
@@ -175,6 +182,7 @@ def test_positions_and_symbol_are_parsed():
     assert p.client_id == "AU0123456789ABCDEF" and p.stop_loss == Decimal("1.095")
     s = b.symbol("EURUSDm")
     assert s.digits == 5 and s.stops_level == 10 and s.volume_step == Decimal("0.01")
+    assert "LIMIT" in s.order_types and s.expiration_modes == ("GTC", "SPECIFIED")
     assert b.symbol("NOPE") is None
 
 
@@ -183,3 +191,29 @@ def test_the_token_never_appears_in_errors():
         broker(FakeMetaApi(trade=lambda body: httpx.Response(500, text=TOKEN))).send(buy())
     except BrokerAmbiguous as exc:
         assert TOKEN not in str(exc)
+
+
+def test_limit_order_body_has_price_stops_and_expiry():
+    from datetime import UTC, datetime
+    fake = FakeMetaApi()
+    broker(fake).send(TradeInstruction(action="SELL_LIMIT", symbol="EURUSDm", client_id="AU0123456789ABCDEF", comment="AURUM",
+                                       magic=909090, volume=Decimal("0.10"), stop_loss=Decimal("1.10500"),
+                                       take_profit=Decimal("1.09000"), open_price=Decimal("1.10200"),
+                                       expires_at=datetime(2026, 12, 24, 22, 22, tzinfo=UTC)))
+    (body,) = fake.posts
+    assert body["actionType"] == "ORDER_TYPE_SELL_LIMIT" and body["openPrice"] == 1.102 and body["symbol"] == "EURUSDm"
+    assert body["stopLoss"] == 1.105 and body["takeProfit"] == 1.09 and "slippage" not in body
+    assert body["expiration"] == {"type": "ORDER_TIME_SPECIFIED", "time": "2026-12-24T22:22:00Z"}
+
+
+def test_cancel_sends_only_the_order_id():
+    fake = FakeMetaApi()
+    broker(fake).send(TradeInstruction(action="CANCEL", symbol="EURUSDm", client_id="AU1", comment="AURUM", magic=909090,
+                                       order_id="777"))
+    assert fake.posts == [{"actionType": "ORDER_CANCEL", "orderId": "777"}]
+
+
+def test_history_orders_are_parsed():
+    from datetime import UTC, datetime
+    (h,) = broker(FakeMetaApi()).history_orders(datetime(2026, 12, 20, tzinfo=UTC), datetime(2026, 12, 21, tzinfo=UTC))
+    assert h.order_id == "777" and h.state == "EXPIRED" and h.client_id == "AU0123456789ABCDEF"

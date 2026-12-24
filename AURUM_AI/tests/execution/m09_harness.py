@@ -35,8 +35,8 @@ class Risk09:
 
 
 def settings(**over: Any) -> SimpleNamespace:
-    base = dict(execution_mode="demo", execution_allowed_logins="1001", execution_max_entry_deviation=0.25,
-                execution_max_wait_minutes=10, execution_max_orders_per_day=5, execution_slippage_points=20,
+    base = dict(execution_mode="demo", execution_allowed_logins="1001", execution_limit_max_hours=24,
+                execution_max_wait_minutes=10, execution_max_orders_per_day=5,
                 execution_quote_max_age_seconds=30, execution_max_spread_fraction=0.3, execution_unknown_review_minutes=5,
                 execution_budget_seconds=15)
     base.update(over)
@@ -47,6 +47,10 @@ class X:
     def __init__(self, tmp_path: Path, root: Path):
         self.h = H(tmp_path, root)
         self.broker = MockBroker(clock=self.h.clock)
+        # the test ideas buy at 1.10010 (EURUSD) / 1.27012 (GBPUSD): the market starts 5 pips above, so the BUY LIMIT
+        # rests until reach_entry() brings the price down to it
+        self.broker.prices["EURUSD"] = (Decimal("1.10050"), Decimal("1.10060"))
+        self.broker.prices["GBPUSD"] = (Decimal("1.27050"), Decimal("1.27062"))
         self.risk = Risk09(self.h.risk)
         self.settings = settings()
         self.svc = self.make()
@@ -74,6 +78,21 @@ class X:
 
     def detail(self) -> dict[str, Any]:
         return self.svc.request_detail(self.only()["execution_request_id"])
+
+    def reach_entry(self, symbol: str = "EURUSD") -> None:
+        """The price comes down to the test idea's entry: a resting BUY LIMIT there fills on the next broker read."""
+        self.broker.prices[symbol] = {"EURUSD": (Decimal("1.10000"), Decimal("1.10010")),
+                                      "GBPUSD": (Decimal("1.27000"), Decimal("1.27012"))}[symbol]
+
+    def place_and_fill(self) -> dict[str, Any]:
+        self.svc.run_once()
+        assert self.only()["status"] == "PLACED", self.only()
+        self.reach_entry()
+        self.svc.run_once()
+        return self.only()
+
+    def actions(self) -> list[str]:
+        return [i.action for i in self.broker.sent]
 
     def advance(self, **kw: Any) -> None:
         self.h.clock.advance(**kw)

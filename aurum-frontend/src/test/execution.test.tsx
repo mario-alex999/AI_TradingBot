@@ -13,7 +13,7 @@ const server = (permissions: string[]) => ({ mode: 'server' as const, username: 
 const REQ = {
   executionRequestId: 'aaaa1111-2222-3333-4444-555566667777', kind: 'trade', status: 'MANUAL_REVIEW', version: 4, environment: 'DEMO', mode: 'demo',
   clientId: 'AUAAAA111122223333', approvalId: 'ap-1', managementRequestId: null, tradeIdeaId: 'idea-1', riskAssessmentId: 'ra-1', correlationId: 'c-1',
-  accountLogin: '1001', symbol: 'EURUSD', brokerSymbol: 'EURUSDm', action: 'BUY', orderType: 'MARKET', requestedVolume: '0.10', volume: '0.10',
+  accountLogin: '1001', symbol: 'EURUSD', brokerSymbol: 'EURUSDm', action: 'BUY', orderType: 'BUY_LIMIT', requestedVolume: '0.10', volume: '0.10',
   executedVolume: null, requestedPrice: '1.10010', marketPrice: '1.10010', fillPrice: null, stopLoss: '1.09810', takeProfit: '1.10510',
   brokerOrderId: null, positionId: null, positionOpen: false, checks: { risk: { ok: true, detail: 'PASS valid' } },
   message: 'No answer from the broker and the order was not found on the account.', checksRun: 1, firstSeenAt: '2026-12-20T09:00:00+00:00',
@@ -109,6 +109,40 @@ describe('Module 09 execution page', () => {
     fireEvent.change(within(dialog).getByLabelText(/What you found/), { target: { value: 'not on the account' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Record outcome' }));
     await waitFor(() => expect(body).toEqual({ outcome: 'FAILED', note: 'not on the account' }));
+  });
+
+  it('shows a waiting limit order and cancels it only with a reason', async () => {
+    let body: Record<string, unknown> = {};
+    const placed = { ...REQ, status: 'PLACED', brokerOrderId: '777', orderExpiresAt: '2026-12-24T22:22:00+00:00', message: 'Limit order placed.' };
+    mockApi(routes({
+      'GET /execution/requests': { total: 1, items: [placed] },
+      [`GET /execution/requests/${REQ.executionRequestId}`]: { ...DETAIL, ...placed },
+      [`POST /execution/requests/${REQ.executionRequestId}/cancel`]: (c: Cfg) => {
+        body = JSON.parse(c.data ?? '{}');
+        return { status: 200, data: { ...DETAIL, ...placed, status: 'CANCELLED' } };
+      },
+    }));
+    renderWithProviders(<ExecutionPage />, { mock: false, user: server(ADMIN) });
+    fireEvent.click(await screen.findByRole('row', { name: /Open execution aaaa1111/ }));
+    expect(await screen.findByText(/BUY LIMIT at 1\.1001/)).toBeInTheDocument();
+    expect(screen.getAllByText('Limit order waiting').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel limit order' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Cancel limit order' });
+    fireEvent.change(within(dialog).getByLabelText(/Reason/), { target: { value: 'changed my mind' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel order' }));
+    await waitFor(() => expect(body).toEqual({ reason: 'changed my mind' }));
+  });
+
+  it('does not offer a cancel button to a view-only person', async () => {
+    const placed = { ...REQ, status: 'PLACED' };
+    mockApi(routes({
+      'GET /execution/requests': { total: 1, items: [placed] },
+      [`GET /execution/requests/${REQ.executionRequestId}`]: { ...DETAIL, ...placed },
+    }));
+    renderWithProviders(<ExecutionPage />, { mock: false, user: server(OBSERVER) });
+    fireEvent.click(await screen.findByRole('row', { name: /Open execution aaaa1111/ }));
+    expect(await screen.findByText(/BUY LIMIT at/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel limit order' })).toBeNull();
   });
 
   it('lists live positions and flags a missing stop', async () => {

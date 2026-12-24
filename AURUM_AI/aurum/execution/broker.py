@@ -84,6 +84,7 @@ class SymbolInfo:
     execution_mode: str | None
     filling_modes: tuple[str, ...] = ()
     order_types: tuple[str, ...] = ()   # MARKET, LIMIT, STOP, ... when the broker reports them
+    expiration_modes: tuple[str, ...] = ()   # GTC, DAY, SPECIFIED, SPECIFIED_DAY when the broker reports them
 
 
 @dataclass(frozen=True)
@@ -139,8 +140,21 @@ class BrokerOrder:
 
 
 @dataclass(frozen=True)
+class BrokerHistoryOrder:
+    """An order that is no longer pending (filled, cancelled, expired or rejected at the broker)."""
+    order_id: str
+    symbol: str
+    state: str                       # FILLED | PARTIAL | CANCELED | EXPIRED | REJECTED | ...
+    position_id: str | None
+    client_id: str | None
+    done_at: datetime | None
+
+
+@dataclass(frozen=True)
 class TradeInstruction:
-    """One broker call. ``action``: BUY | SELL (market), MODIFY, CLOSE, CLOSE_PARTIAL."""
+    """One broker call. ``action``: BUY_LIMIT | SELL_LIMIT (new trades: a pending order at ``open_price``), CANCEL (a
+    pending order, by ``order_id``), MODIFY, CLOSE, CLOSE_PARTIAL (positions). BUY | SELL (market) remain in the adapter
+    for completeness but Module 09 never sends them for a new trade."""
     action: str
     symbol: str
     client_id: str
@@ -151,9 +165,13 @@ class TradeInstruction:
     take_profit: Decimal | None = None
     position_id: str | None = None
     slippage_points: int | None = None
+    open_price: Decimal | None = None
+    expires_at: datetime | None = None   # pending order: the broker cancels it at this time (when the symbol allows it)
+    order_id: str | None = None          # CANCEL
 
     def public(self) -> dict[str, Any]:
-        return {k: (str(v) if isinstance(v, Decimal) else v) for k, v in self.__dict__.items()}
+        return {k: (str(v) if isinstance(v, Decimal) else v.isoformat() if isinstance(v, datetime) else v)
+                for k, v in self.__dict__.items()}
 
 
 @dataclass(frozen=True)
@@ -176,6 +194,7 @@ class BrokerAdapter(Protocol):
     def positions(self) -> list[BrokerPosition]: ...
     def orders(self) -> list[BrokerOrder]: ...
     def deals(self, since: datetime, until: datetime) -> list[BrokerDeal]: ...
+    def history_orders(self, since: datetime, until: datetime) -> list[BrokerHistoryOrder]: ...
     def send(self, instruction: TradeInstruction) -> TradeResult: ...
     def close(self) -> None: ...
 
@@ -188,8 +207,10 @@ _ENV = {"ACCOUNT_TRADE_MODE_DEMO": "DEMO", "ACCOUNT_TRADE_MODE_CONTEST": "CONTES
 _TRADE_MODES = {"SYMBOL_TRADE_MODE_DISABLED": "DISABLED", "SYMBOL_TRADE_MODE_LONGONLY": "LONGONLY",
                 "SYMBOL_TRADE_MODE_SHORTONLY": "SHORTONLY", "SYMBOL_TRADE_MODE_CLOSEONLY": "CLOSEONLY",
                 "SYMBOL_TRADE_MODE_FULL": "FULL"}
-_ACTIONS = {"BUY": "ORDER_TYPE_BUY", "SELL": "ORDER_TYPE_SELL", "MODIFY": "POSITION_MODIFY",
+_ACTIONS = {"BUY": "ORDER_TYPE_BUY", "SELL": "ORDER_TYPE_SELL", "BUY_LIMIT": "ORDER_TYPE_BUY_LIMIT",
+            "SELL_LIMIT": "ORDER_TYPE_SELL_LIMIT", "CANCEL": "ORDER_CANCEL", "MODIFY": "POSITION_MODIFY",
             "CLOSE": "POSITION_CLOSE_ID", "CLOSE_PARTIAL": "POSITION_PARTIAL"}
+_NEW_ORDER = ("BUY", "SELL", "BUY_LIMIT", "SELL_LIMIT")
 
 
 def _d(v: Any) -> Decimal | None:
@@ -300,7 +321,8 @@ class MetaApiBroker:
             freeze_level=int(_d(s.get("freezeLevel")) or 0),
             trade_mode=_TRADE_MODES.get(str(s.get("tradeMode") or "SYMBOL_TRADE_MODE_FULL"), str(s.get("tradeMode"))),
             execution_mode=s.get("executionMode"), filling_modes=tuple(s.get("fillingModes") or ()),
-            order_types=tuple(str(x).replace("SYMBOL_ORDER_", "") for x in s.get("allowedOrderTypes") or ()))
+            order_types=tuple(str(x).replace("SYMBOL_ORDER_", "") for x in s.get("allowedOrderTypes") or ()),
+            expiration_modes=tuple(str(x).replace("SYMBOL_EXPIRATION_", "") for x in s.get("allowedExpirationModes") or ()))
 
     def quote(self, broker_symbol: str) -> Quote | None:
         p = self._read(f"/symbols/{urlquote(broker_symbol, safe='')}/current-price", {"keepSubscription": "true"},
@@ -348,14 +370,37 @@ class MetaApiBroker:
                                   price=_d(d.get("price")) or Decimal(0), client_id=d.get("clientId"), at=at))
         return out
 
+    def history_orders(self, since: datetime, until: datetime) -> list[BrokerHistoryOrder]:
+        from aurum.gateways.metaapi_gateway import _iso
+        body = self._read(f"/history-orders/time/{_iso(since)}/{_iso(until)}", {"limit": 1000}, what="order history") or []
+        rows = body.get("historyOrders", []) if isinstance(body, dict) else body
+        return [BrokerHistoryOrder(order_id=str(o["id"]), symbol=str(o.get("symbol") or ""),
+                                   state=str(o.get("state") or "").replace("ORDER_STATE_", ""),
+                                   position_id=str(o.get("positionId") or "") or None, client_id=o.get("clientId"),
+                                   done_at=_t(o.get("doneTime")))
+                for o in (rows if isinstance(rows, list) else []) if o.get("id")]
+
     def send(self, instruction: TradeInstruction) -> TradeResult:
-        """The single call that changes the account. Never retried: a timeout or 5xx raises BrokerAmbiguous."""
+        """A call that changes the account. Never retried: a timeout or 5xx raises BrokerAmbiguous. (Module 09 may send a
+        CANCEL again on a later pass: cancelling a pending order can only reduce exposure.)"""
         if not self._connected or self.http.client_url is None:
             raise BrokerUnavailable("Not connected to MetaApi.")
-        body: dict[str, Any] = {"actionType": _ACTIONS[instruction.action], "clientId": instruction.client_id,
-                                "comment": instruction.comment, "magic": instruction.magic}
-        if instruction.action in ("BUY", "SELL"):
+        if instruction.action == "CANCEL":
+            if not instruction.order_id:
+                raise BrokerRefused("A cancel needs the broker order id.", "NO_ORDER_ID")
+            body: dict[str, Any] = {"actionType": "ORDER_CANCEL", "orderId": instruction.order_id}
+        else:
+            body = {"actionType": _ACTIONS[instruction.action], "clientId": instruction.client_id,
+                    "comment": instruction.comment, "magic": instruction.magic}
+        if instruction.action in _NEW_ORDER:
             body["symbol"] = instruction.symbol
+        if instruction.action in ("BUY_LIMIT", "SELL_LIMIT"):
+            if instruction.open_price is None:
+                raise BrokerRefused("A limit order needs its price.", "NO_OPEN_PRICE")
+            body["openPrice"] = float(instruction.open_price)
+            if instruction.expires_at is not None:
+                body["expiration"] = {"type": "ORDER_TIME_SPECIFIED",
+                                      "time": instruction.expires_at.astimezone(UTC).isoformat().replace("+00:00", "Z")}
         if instruction.volume is not None:
             body["volume"] = float(instruction.volume)
         if instruction.stop_loss is not None:

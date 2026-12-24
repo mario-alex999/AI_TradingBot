@@ -1106,7 +1106,7 @@ class ApprovalService:
 
     def report_execution(self, who: Principal, body: dict[str, Any]) -> dict[str, Any]:
         """Module 09 reports an outcome. Deduplicated by eventId. Only moves statuses forward along the state machine."""
-        statuses = ("accepted", "rejected", "submitted", "filled", "partial", "failed")
+        statuses = ("accepted", "rejected", "submitted", "filled", "partial", "cancelled", "failed")
         event_id, exec_id, status = str(body.get("event_id") or ""), str(body.get("execution_request_id") or ""), body.get("status")
         if not event_id or not exec_id or status not in statuses:
             raise ApprovalError(422, "INVALID_RESULT", f"eventId, executionRequestId and status ({', '.join(statuses)}) are required.")
@@ -1149,6 +1149,7 @@ class ApprovalService:
                 if req is not None:
                     decisions = s.execute(select(ApprovalDecision).where(ApprovalDecision.approval_id == req.approval_id)
                                           .order_by(ApprovalDecision.decided_at)).scalars().all()
+                    idea = s.get(TradeIdea, req.idea_id) if req.idea_id else None
                     out["approval"] = {
                         "approval_id": req.approval_id, "status": req.status, "idea_id": req.idea_id, "symbol": req.symbol,
                         "direction": req.direction, "entry": req.entry, "stop_loss": req.stop_loss,
@@ -1157,7 +1158,10 @@ class ApprovalService:
                         "account_login": req.account_login, "decided_at": utc(req.decided_at),
                         "approvals_required": req.approvals_required,
                         "approved_by": [d.user_id for d in decisions if d.decision == "APPROVED"],
-                        "rejected": any(d.decision == "REJECTED" for d in decisions)}
+                        "rejected": any(d.decision == "REJECTED" for d in decisions),
+                        # Module 09 keeps a limit order only while the trade idea behind it is still valid
+                        "idea_status": idea.status if idea else None,
+                        "idea_expires_at": utc(idea.expires_at) if idea else None}
             elif h.kind == "management" and h.management_request_id:
                 r = s.get(TradeManagementRequest, h.management_request_id)
                 if r is not None:
@@ -1187,7 +1191,8 @@ class ApprovalService:
         actor = Actor.of(who)
         steps = {"accepted": [], "submitted": [S.EXECUTION_SUBMITTED.value],
                  "filled": [S.EXECUTION_SUBMITTED.value, S.EXECUTED.value], "partial": [S.EXECUTION_SUBMITTED.value, S.EXECUTED.value],
-                 "rejected": [S.EXECUTION_FAILED.value], "failed": [S.EXECUTION_FAILED.value]}[status]
+                 "rejected": [S.EXECUTION_FAILED.value], "cancelled": [S.EXECUTION_FAILED.value],
+                 "failed": [S.EXECUTION_FAILED.value]}[status]
         for target in steps:
             if req.status == target:
                 continue
@@ -1208,6 +1213,10 @@ class ApprovalService:
                                           "entry_price": D(body.get("fill_price")) or req.entry, "stop_loss": req.stop_loss,
                                           "take_profit": req.take_profit, "status": "OPEN" if status == "filled" else "OPEN",
                                           "opened_at": now}, "module09", now, req.approval_id, h.execution_request_id)
+        elif req.status == S.EXECUTION_FAILED.value and status == "cancelled":
+            # a limit order that never filled (idea expired, kill switch, take-profit reached first): expected, not an error
+            self._notify(s, policy, req, "execution.failed", "normal", f"Limit order cancelled: {req.direction} {req.symbol}",
+                         str(body.get("message") or "Module 09 cancelled the limit order before it filled.")[:600], now)
         elif req.status == S.EXECUTION_FAILED.value:
             self._notify(s, policy, req, "execution.failed", "critical", f"Execution failed: {req.direction} {req.symbol}",
                          str(body.get("message") or "Module 09 reported a failure.")[:600], now)
@@ -1437,8 +1446,9 @@ class ApprovalService:
             out["volume"] = str(pos["volume"])
             impl["effect"] = "closes the whole position at market"
         elif action in ("CANCEL_PENDING_ORDER", "MODIFY_PENDING_ORDER"):
-            raise ApprovalError(422, "NOT_AVAILABLE", "Managing pending orders is not supported yet (Module 09 only places market orders), "
-                                                      "so pending orders cannot be managed here.")
+            raise ApprovalError(422, "NOT_AVAILABLE", "Pending orders are not managed here. Cancel a waiting AURUM limit order "
+                                                      "from Trading > Trade Execution (Cancel limit order) or with the kill switch; "
+                                                      "changing its price is not supported.")
         return out, impl
 
     def approve_management(self, request_id: str, who: Principal, body: dict[str, Any]) -> dict[str, Any]:
@@ -1589,7 +1599,8 @@ class ApprovalService:
         steps = {"accepted": [], "submitted": [MS.EXECUTION_SUBMITTED.value],
                  "filled": [MS.EXECUTION_SUBMITTED.value, MS.EXECUTED.value],
                  "partial": [MS.EXECUTION_SUBMITTED.value, MS.EXECUTED.value],
-                 "rejected": [MS.EXECUTION_FAILED.value], "failed": [MS.EXECUTION_FAILED.value]}[status]
+                 "rejected": [MS.EXECUTION_FAILED.value], "cancelled": [MS.EXECUTION_FAILED.value],
+                 "failed": [MS.EXECUTION_FAILED.value]}[status]
         for target in steps:
             try:
                 check_management(r.status, target)
