@@ -33,7 +33,8 @@ prices always replace backup prices, and Module 06 sends any trade sized on a ba
 | Duplicate timestamp (identical / conflicting) | warning / error | first copy kept and flagged `duplicate`; all copies recorded in the issue |
 | Timestamps out of order | warning | sorted; inversion count logged |
 | Gap during weekend / daily break / holiday | info | `market_closure_gap` |
-| Gap while the market should be open | warning | `missing_candles` with first/last missing time |
+| Short candle missing inside a `rollover_quiet` window (FX daily rollover, 17:00–17:30 New York) | info | `rollover_gap` (not an unexpected gap, so it does not block trade ideas) |
+| Gap while the market should be open (outside rollover) | warning | `missing_candles` with first/last missing time |
 | Open–previous-close jump > `GAP_RANGE_MULTIPLE` × median range | warning | `suspect` + `abnormal_gap` |
 | Forming candle | info | excluded (default) or stored with `is_complete=false` |
 | Stored complete candle changed by the broker | warning | `candle_revision` with old/new values, then updated |
@@ -205,7 +206,7 @@ $env:AURUM_TEST_DATABASE_URL="postgresql+psycopg://aurum:your_password@localhost
 | `broker symbol 'XAUUSD' not found` | Fix `broker_symbol` in `config/instruments.yaml` (look in Market Watch → Symbols) |
 | Candle times look 2–3 hours off | Set `MT5_SERVER_TIMEZONE` correctly (e.g. `Europe/Athens`) |
 | `Unknown MT5_SERVER_TIMEZONE` on Windows | `pip install tzdata` |
-| Many `missing_candles` warnings on weekends/rollover | Adjust `trading_hours` in `instruments.yaml` |
+| Many `missing_candles` warnings on weekends/rollover | Adjust `trading_hours` in `instruments.yaml` (`daily_breaks`, `holidays`, or widen `rollover_quiet`) |
 | `connection refused` / `password authentication failed` (DB) | Start PostgreSQL/Docker; check `DB_*` in `.env` |
 | `Database schema not initialised` | `python -m aurum.cli init-db` |
 | `Export exists - not overwritten` | Intended; use `--on-exists version` or `overwrite` |

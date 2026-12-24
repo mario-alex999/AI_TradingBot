@@ -314,6 +314,10 @@ class TradingHours:
     daily_breaks: tuple[tuple[time, time], ...] = ()
     holidays: frozenset[date] = frozenset()
     timezone: str = "UTC"
+    # Windows when the market is open but a broker may print no candle at all (FX daily rollover: spreads widen and
+    # quiet minutes are normal). A missing candle that lies wholly inside one is reported as a rollover gap, not a
+    # data problem. The market still counts as open there.
+    rollover_quiet: tuple[tuple[time, time], ...] = ()
 
     @property
     def tz(self) -> ZoneInfo:
@@ -330,10 +334,11 @@ class TradingHours:
         cd, ct = cls._parse_day_time(d.get("weekly_close", "FRI 21:00"))
         od, ot = cls._parse_day_time(d.get("weekly_open", "SUN 21:00"))
         breaks = tuple((time.fromisoformat(a), time.fromisoformat(b)) for a, b in d.get("daily_breaks", []) or [])
+        quiet = tuple((time.fromisoformat(a), time.fromisoformat(b)) for a, b in d.get("rollover_quiet", []) or [])
         hols = frozenset(date.fromisoformat(str(h)) for h in d.get("holidays", []) or [])
         tzname = str(d.get("timezone") or "UTC").strip()
         _zoneinfo(tzname)  # fail fast on a typo
-        return cls(cd, ct, od, ot, breaks, hols, tzname)
+        return cls(cd, ct, od, ot, breaks, hols, tzname, quiet)
 
 
 @lru_cache(maxsize=None)

@@ -11,6 +11,9 @@
 #   weekly_close / weekly_open : "<DAY> HH:MM"  (DAY = MON..SUN)
 #   daily_breaks               : list of ["HH:MM", "HH:MM"] windows when the market is closed every day
 #   holidays                   : list of YYYY-MM-DD dates treated as closed all day
+#   rollover_quiet             : list of ["HH:MM", "HH:MM"] windows when the market is OPEN but the broker may print no
+#                                candle (FX daily rollover). A missing candle wholly inside one is a rollover gap (info),
+#                                not an unexpected gap, so it no longer blocks trade ideas. Gaps at other times still count.
 #
 # backup_symbol is the same market at the cloud backup price feed (Twelve Data), used only while the MT5 PC sends no
 # prices (see docs/BACKUP_PRICES.md). Leave it out to never use backup prices for an instrument.
@@ -24,6 +27,7 @@ defaults:
     weekly_close: "FRI 17:00"
     weekly_open: "SUN 17:05"
     daily_breaks: []
+    rollover_quiet: [["17:00", "17:30"]]   # 22:00-22:30 UTC in winter, 21:00-21:30 UTC in summer
     holidays: ["2026-12-25", "2027-01-01"]
 
 instruments:
