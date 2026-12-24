@@ -92,6 +92,52 @@ def test_daily_break_gap_is_closure():
     assert "missing_candles" not in res.counts and res.counts["market_closure_gap"] == 1
 
 
+ROLLOVER = TradingHours.from_dict({"timezone": "America/New_York", "weekly_close": "FRI 17:00",
+                                   "weekly_open": "SUN 17:05", "rollover_quiet": [["17:00", "17:30"]]})
+
+
+def _m15_without(*utc_times):
+    df = candle_frame(TUESDAY, 96, step_min=15, tf="M15")          # Tue 00:00-23:45 UTC
+    return df[~df["ts_utc"].isin(pd.to_datetime(list(utc_times), utc=True))].reset_index(drop=True)
+
+
+def test_missing_candle_at_fx_rollover_is_not_unexpected():
+    # 2026-03-03 is winter time: 17:00 New York = 22:00 UTC. GBPUSD on Exness printed no 22:00 M15 bar on 2026-12-23.
+    res = V.validate(_m15_without(TUESDAY + timedelta(hours=22)), "M15", ROLLOVER)
+    assert "missing_candles" not in res.counts
+    roll = [i for i in res.issues if i.issue_type == "rollover_gap"]
+    assert len(roll) == 1 and roll[0].severity == "info" and roll[0].details["rollover_candles"] == 1
+
+
+def test_rollover_window_follows_dst():
+    summer = datetime(2026, 7, 7, 0, 0, tzinfo=timezone.utc)        # EDT: rollover is 21:00 UTC
+    df = candle_frame(summer, 288, step_min=5, tf="M5")
+    gone = pd.to_datetime([summer + timedelta(hours=21, minutes=m) for m in (0, 5, 10, 15)], utc=True)
+    res = V.validate(df[~df["ts_utc"].isin(gone)].reset_index(drop=True), "M5", ROLLOVER)
+    assert "missing_candles" not in res.counts and res.counts["rollover_gap"] == 1
+    gone = pd.to_datetime([summer + timedelta(hours=22)], utc=True)  # 22:00 UTC is not rollover in summer
+    res = V.validate(df[~df["ts_utc"].isin(gone)].reset_index(drop=True), "M5", ROLLOVER)
+    assert res.counts.get("missing_candles") == 1
+
+
+def test_gaps_outside_rollover_still_count():
+    res = V.validate(_m15_without(TUESDAY + timedelta(hours=14)), "M15", ROLLOVER)
+    assert res.counts.get("missing_candles") == 1 and "rollover_gap" not in res.counts
+    # a bar that runs past the quiet window is still unexpected (22:30 bar = 17:30-17:45 New York)
+    res = V.validate(_m15_without(TUESDAY + timedelta(hours=22, minutes=30)), "M15", ROLLOVER)
+    assert res.counts.get("missing_candles") == 1
+
+
+def test_whole_missing_hour_at_rollover_is_still_unexpected():
+    df = candle_frame(TUESDAY, 30).drop(index=[22]).reset_index(drop=True)   # 22:00 H1 bar missing
+    res = V.validate(df, "H1", ROLLOVER)
+    assert res.counts.get("missing_candles") == 1 and "rollover_gap" not in res.counts
+
+
+def test_rollover_quiet_does_not_close_the_market():
+    assert is_market_open(TUESDAY + timedelta(hours=22, minutes=10), ROLLOVER)
+
+
 def test_d1_dst_spacing_is_not_a_gap(fx_hours):
     ts = [TUESDAY, TUESDAY + timedelta(hours=25), TUESDAY + timedelta(hours=48)]
     df = candle_frame(TUESDAY, 3, tf="D1")
@@ -160,3 +206,4 @@ def test_shipped_instruments_yaml_loads():
     inst = load_instruments(PROJECT_ROOT / "config" / "instruments.yaml")
     assert set(inst) >= {"EURUSD", "GBPUSD", "XAUUSD", "US30"}
     assert all(i.trading_hours.timezone == "America/New_York" for i in inst.values())
+    assert all(i.trading_hours.rollover_quiet for i in inst.values())     # FX rollover quiet window from defaults

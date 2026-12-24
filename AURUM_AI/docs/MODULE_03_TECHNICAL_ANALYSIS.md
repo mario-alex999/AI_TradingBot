@@ -47,7 +47,9 @@ config/analysis.yaml   sql/migrations/0003_technical_analysis.sql   tests/analys
 
 * Candles: symbol, timeframe, UTC open time, OHLC, tick/real volume, `is_complete`, source.
 * Validation (Module 01 rules): high ≥ open/close/low, low ≤ open/close/high, numeric and positive prices,
-  duplicates (first kept), chronological order, gaps split into market closures vs unexpected gaps.
+  duplicates (first kept), chronological order, gaps split into market closures, rollover gaps (a short candle missing inside the instrument's
+  `rollover_quiet` window, 17:00–17:30 New York for all shipped instruments) and unexpected gaps. Only unexpected gaps lower
+  the score and fail Module 05's `data_quality` gate.
   Rows Module 01 marks `invalid` are **excluded and listed** in `data_quality.excluded`; nothing invalid
   reaches a detector. Naive timestamps are interpreted as UTC and reported.
 * Closed candles only by default. `includeProvisional=true` keeps the last forming candle; everything it

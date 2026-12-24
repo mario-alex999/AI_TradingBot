@@ -6,7 +6,9 @@ that is logged and stored in ``data_quality_issues``.
 
 Gap classification: a missing candle period is an *expected market closure* when the market is
 closed for at least half of that period according to the instrument's ``trading_hours``
-(weekend, daily break, holiday). Otherwise it is an *unexpected gap*.
+(weekend, daily break, holiday). A missing candle that lies wholly inside a ``rollover_quiet`` window (the FX daily
+rollover, when the market is open but quiet minutes with no candle are normal) is a *rollover gap*. Otherwise it is an
+*unexpected gap*.
 """
 from __future__ import annotations
 
@@ -86,6 +88,25 @@ def period_is_closure(start: datetime, seconds: int, hours: TradingHours) -> boo
     step = seconds / samples
     closed = sum(not is_market_open(start + timedelta(seconds=step * (k + 0.5)), hours) for k in range(samples))
     return closed / samples >= 0.5
+
+
+def period_in_rollover_quiet(start: datetime, seconds: int, hours: TradingHours) -> bool:
+    """True when [start, start+seconds) lies wholly inside one of ``hours.rollover_quiet`` (local wall-clock times).
+
+    Only short candles fit, so a whole missing hour at rollover is still an unexpected gap."""
+    if not hours.rollover_quiet:
+        return False
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    local = start.astimezone(hours.tz)
+    end = local + timedelta(seconds=seconds)
+    for a, b in hours.rollover_quiet:
+        for day in (local.date() - timedelta(days=1), local.date()):
+            ws = datetime.combine(day, a, tzinfo=hours.tz)
+            we = datetime.combine(day if b > a else day + timedelta(days=1), b, tzinfo=hours.tz)
+            if ws <= local and end <= we:
+                return True
+    return False
 
 
 # --------------------------------------------------------------------------- validator
@@ -231,13 +252,18 @@ class ValidationService:
                 continue
             k_max = min(n_missing, MAX_ENUMERATED_MISSING)
             missing = [(prev + step * k).to_pydatetime() for k in range(1, k_max + 1)]
-            unexpected = [t for t in missing if not period_is_closure(t, secs, hours)]
-            closure = len(missing) - len(unexpected)
+            open_missing = [t for t in missing if not period_is_closure(t, secs, hours)]
+            closure = len(missing) - len(open_missing)
+            unexpected = [t for t in open_missing if not period_in_rollover_quiet(t, secs, hours)]
+            rollover = len(open_missing) - len(unexpected)
             base = {"previous_ts_utc": prev.isoformat(), "next_ts_utc": nxt.isoformat(),
                     "missing_candles": n_missing}
             if closure:
                 out.append(QualityIssue("market_closure_gap", INFO, prev.to_pydatetime(),
                                         {**base, "closure_candles": closure}))
+            if rollover:
+                out.append(QualityIssue("rollover_gap", INFO, prev.to_pydatetime(),
+                                        {**base, "rollover_candles": rollover}))
             if unexpected:
                 out.append(QualityIssue("missing_candles", WARNING, unexpected[0],
                                         {**base, "unexpected_candles": len(unexpected),
