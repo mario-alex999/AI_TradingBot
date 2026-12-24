@@ -51,7 +51,7 @@ const renderDetail = () =>
     { route: '/approvals/ap-1', role: 'trader', mock: false, user: SERVER },
   );
 
-const approveButton = () => screen.getByRole('button', { name: 'Approve trade' });
+const approveButton = () => screen.getByRole('button', { name: 'Approve limit order' });
 
 describe('Module 07 sign-in', () => {
   it('shows the username/password form when the backend has accounts, and signs in', async () => {
@@ -123,6 +123,7 @@ describe('Module 07 approvals', () => {
     await screen.findByText('Buy EURUSD');
     fireEvent.click(screen.getByRole('button', { name: /Approve…/ }));
     await waitFor(() => expect(approveButton()).toBeDisabled());
+    expect(screen.getByTestId('limit-order-note')).toHaveTextContent(/BUY LIMIT order at .*never a market order/);
     fireEvent.click(screen.getByRole('checkbox', { name: /I have reviewed the evidence/ }));
     expect(approveButton()).toBeDisabled(); // warning not acknowledged yet
     expect(approveButton()).toHaveAttribute('title', 'Acknowledge every risk warning');

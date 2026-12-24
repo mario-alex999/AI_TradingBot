@@ -16,6 +16,7 @@ import { toast } from '@/stores/toastStore';
 import { describeError } from '@/utils/errors';
 import { formatDateTime, formatNumber, formatPercent } from '@/utils/format';
 import {
+  useCancelRequest,
   useDiscrepancies,
   useExecOverview,
   useExecRequest,
@@ -48,6 +49,7 @@ const STATE_TONE: Record<ExecState, Tone> = {
   WAITING: 'gold',
   DRY_RUN_READY: 'info',
   SUBMITTING: 'info',
+  PLACED: 'gold',
   UNKNOWN: 'warn',
   MANUAL_REVIEW: 'down',
   FILLED: 'up',
@@ -55,6 +57,7 @@ const STATE_TONE: Record<ExecState, Tone> = {
   ACCEPTED: 'up',
   MODIFIED: 'up',
   CLOSED: 'up',
+  CANCELLED: 'neutral',
   REJECTED: 'down',
   EXPIRED: 'neutral',
   FAILED: 'down',
@@ -64,6 +67,7 @@ const STATE_LABEL: Record<ExecState, string> = {
   WAITING: 'Waiting',
   DRY_RUN_READY: 'Dry run: would send',
   SUBMITTING: 'Sending',
+  PLACED: 'Limit order waiting',
   UNKNOWN: 'Outcome unknown',
   MANUAL_REVIEW: 'Needs review',
   FILLED: 'Filled',
@@ -71,6 +75,7 @@ const STATE_LABEL: Record<ExecState, string> = {
   ACCEPTED: 'Accepted',
   MODIFIED: 'Modified',
   CLOSED: 'Closed',
+  CANCELLED: 'Cancelled',
   REJECTED: 'Rejected',
   EXPIRED: 'Expired',
   FAILED: 'Failed',
@@ -83,7 +88,11 @@ export function ExecStateBadge({ status }: { status: ExecState }) {
 const MODE_TEXT: Record<ExecutionMode, { tone: Tone; label: string; detail: string }> = {
   off: { tone: 'neutral', label: 'Switched off', detail: 'EXECUTION_MODE=off: approved trades wait in the Module 07 queue and nothing is sent.' },
   dry_run: { tone: 'info', label: 'Dry run', detail: 'EXECUTION_MODE=dry_run: every check runs against the live demo account, but no order is sent.' },
-  demo: { tone: 'gold', label: 'Demo trading', detail: 'EXECUTION_MODE=demo: approved trades that pass every check are sent to the allowed DEMO account.' },
+  demo: {
+    tone: 'gold',
+    label: 'Demo trading',
+    detail: 'EXECUTION_MODE=demo: approved trades that pass every check are placed on the allowed DEMO account as limit orders at the approved entry.',
+  },
 };
 
 export function ModeBadge({ mode }: { mode: ExecutionMode }) {
@@ -222,6 +231,7 @@ function RequestTable({ rows, onOpen }: { rows: ExecRequest[]; onOpen: (id: stri
     { key: 'sym', header: 'Instrument', sortValue: (r) => r.symbol, cell: (r) => <span className="font-medium text-ink">{r.symbol ?? '—'}</span> },
     { key: 'act', header: 'Action', cell: (r) => <span className="text-ink-muted">{r.action.replace(/_/g, ' ')}</span> },
     { key: 'vol', header: 'Volume', align: 'right', cell: (r) => <span className="num">{num(r.executedVolume ?? r.volume)}</span> },
+    { key: 'lim', header: 'Limit', align: 'right', cell: (r) => <span className="num">{r.kind === 'trade' ? num(r.requestedPrice) : '—'}</span> },
     { key: 'px', header: 'Fill', align: 'right', cell: (r) => <span className="num">{num(r.fillPrice)}</span> },
     { key: 'st', header: 'Status', sortValue: (r) => r.status, cell: (r) => <ExecStateBadge status={r.status} /> },
     { key: 'msg', header: 'Detail', cell: (r) => <span className="line-clamp-1 max-w-[28ch] text-xs text-ink-muted">{r.message ?? ''}</span> },
@@ -314,14 +324,20 @@ export function PositionsPanel() {
         </QueryState>
       </Card>
       <Card>
-        <CardHeader title="Pending orders" subtitle="Module 09 places market orders only. Pending orders listed here were placed outside AURUM." />
+        <CardHeader
+          title="Pending orders"
+          subtitle="Every approved trade waits here as a limit order at its approved entry until it fills or AURUM cancels it. Orders not marked AURUM were placed outside AURUM."
+        />
         <DataTable
           columns={[
             { key: 'id', header: 'Order', cell: (o) => <span className="num text-xs">{o.orderId}</span> },
+            { key: 'by', header: 'Placed by', cell: (o) => <Badge tone={o.clientId?.startsWith('AU') ? 'gold' : 'neutral'}>{o.clientId?.startsWith('AU') ? 'AURUM' : 'Manual / other'}</Badge> },
             { key: 'sym', header: 'Instrument', cell: (o) => o.symbol },
             { key: 't', header: 'Type', cell: (o) => <span className="text-xs text-ink-muted">{o.orderType.replace('ORDER_TYPE_', '')}</span> },
             { key: 'v', header: 'Volume', align: 'right', cell: (o) => <span className="num">{num(o.volume)}</span> },
             { key: 'p', header: 'Price', align: 'right', cell: (o) => <span className="num">{num(o.openPrice)}</span> },
+            { key: 'sl', header: 'Stop', align: 'right', cell: (o) => <span className="num">{num(o.stopLoss)}</span> },
+            { key: 'tp', header: 'Target', align: 'right', cell: (o) => <span className="num">{num(o.takeProfit)}</span> },
           ]}
           rows={acct?.connected ? acct.pendingOrders : []}
           rowKey={(o) => o.orderId}
@@ -429,12 +445,18 @@ function KillSwitchDialog({ open, onClose }: { open: boolean; onClose: () => voi
           if (!ok) return;
           set.mutate(
             { scope, target: scope === 'global' ? undefined : target.trim(), reason: reason.trim() },
-            { onSuccess: () => { onClose(); toast({ tone: 'success', title: 'Kill switch on', description: 'New orders are held. Open positions are not touched.' }); } },
+            {
+              onSuccess: () => {
+                onClose();
+                toast({ tone: 'success', title: 'Kill switch on', description: 'New orders are held and waiting limit orders in scope are cancelled. Open positions are not touched.' });
+              },
+            },
           );
         }}
       >
         <p className="text-sm text-ink-muted">
-          Holds every new order and modification in scope. It does not close or change any open position, and closing a position stays possible.
+          Holds every new order and modification in scope, and cancels AURUM&apos;s waiting limit orders in scope at the broker. It does not close or change any
+          open position, and closing a position stays possible.
         </p>
         <Select
           label="Scope"
@@ -489,7 +511,7 @@ export function ProtectionPanel() {
               <CardHeader
                 icon={<OctagonX className="h-4 w-4" />}
                 title="Kill switch"
-                subtitle="Stops new orders and modifications. It never closes positions. Every change is recorded with your name and reason."
+                subtitle="Stops new orders and modifications and cancels waiting limit orders. It never closes positions. Every change is recorded with your name and reason."
                 actions={
                   canProtect && (
                     <Button size="sm" variant="danger" icon={<OctagonX className="h-3.5 w-3.5" aria-hidden />} onClick={() => setStopping(true)}>
@@ -639,8 +661,12 @@ function ResolveDialog({ id, open, onClose }: { id: string; open: boolean; onClo
 export function RequestDrawer({ id, onClose }: { id: string | null; onClose: () => void }) {
   const q = useExecRequest(id);
   const canResolve = useCan('execution:resolve');
+  const canProtect = useCan('execution:protect');
+  const cancel = useCancelRequest();
   const [resolving, setResolving] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const d = q.data?.data;
+  const cancellable = !!d && d.kind === 'trade' && ['PLACED', 'RECEIVED', 'WAITING', 'DRY_RUN_READY'].includes(d.status);
   return (
     <Drawer open={!!id} onClose={onClose} title={d ? `${d.action.replace(/_/g, ' ')} ${d.symbol ?? ''}` : 'Execution request'} subtitle={id ?? undefined} width="w-[min(94vw,560px)]">
       <QueryState query={q} isEmpty={(r) => !r.data}>
@@ -652,11 +678,23 @@ export function RequestDrawer({ id, onClose }: { id: string | null; onClose: () 
                 {d.status === 'MANUAL_REVIEW' && canResolve && (
                   <Button size="sm" onClick={() => setResolving(true)}>Settle outcome</Button>
                 )}
+                {cancellable && canProtect && (
+                  <Button size="sm" variant="danger" onClick={() => setCancelling(true)}>
+                    {d.status === 'PLACED' ? 'Cancel limit order' : 'Cancel request'}
+                  </Button>
+                )}
               </div>
               {d.message && <p className="text-ink-muted">{d.message}</p>}
               <dl>
+                {d.kind === 'trade' && (
+                  <Field label="Order">
+                    {d.orderType ? d.orderType.replace('_', ' ') : `${d.action} LIMIT`} at {num(d.requestedPrice)}
+                    {d.orderExpiresAt ? ` · cancelled if not filled by ${formatDateTime(d.orderExpiresAt)}` : ''}
+                  </Field>
+                )}
+                {d.cancelReason && <Field label="Cancel requested">{d.cancelReason}{d.cancelRequestedBy ? ` (${d.cancelRequestedBy})` : ''}</Field>}
                 <Field label="Volume (approved → sent → filled)">{num(d.requestedVolume)} → {num(d.volume)} → {num(d.executedVolume)}</Field>
-                <Field label="Price (approved / market / fill)">{num(d.requestedPrice)} / {num(d.marketPrice)} / {num(d.fillPrice)}</Field>
+                <Field label="Price (limit / market when checked / fill)">{num(d.requestedPrice)} / {num(d.marketPrice)} / {num(d.fillPrice)}</Field>
                 <Field label="Stop / target">{num(d.stopLoss)} / {num(d.takeProfit)}</Field>
                 <Field label="Broker order / position">{d.brokerOrderId ?? '—'} / {d.positionId ?? '—'}</Field>
                 <Field label="Client id">{d.clientId}</Field>
@@ -699,6 +737,29 @@ export function RequestDrawer({ id, onClose }: { id: string | null; onClose: () 
                 </section>
               )}
               <ResolveDialog id={d.executionRequestId} open={resolving} onClose={() => setResolving(false)} />
+              <ReasonDialog
+                open={cancelling}
+                title={d.status === 'PLACED' ? 'Cancel limit order' : 'Cancel execution request'}
+                description={
+                  d.status === 'PLACED'
+                    ? 'AURUM cancels the waiting order at the broker now. Nothing is filled or closed, and the trade is not placed again. Say why.'
+                    : 'Nothing has been sent yet. The request is closed and never sent. Say why.'
+                }
+                confirmLabel="Cancel order"
+                danger
+                pending={cancel.isPending}
+                error={cancel.error}
+                onClose={() => {
+                  setCancelling(false);
+                  cancel.reset();
+                }}
+                onSubmit={(reason) =>
+                  cancel.mutate(
+                    { id: d.executionRequestId, reason },
+                    { onSuccess: (r) => { setCancelling(false); toast({ tone: 'success', title: r.status === 'CANCELLED' || r.status === 'REJECTED' ? 'Cancelled' : 'Cancel requested', description: r.message ?? undefined }); } },
+                  )
+                }
+              />
             </div>
           )
         }

@@ -56,6 +56,8 @@ export interface ResolveInput {
 
 /** Settles a request whose outcome was unknown, after a person checked the account. Admin only; sends nothing. */
 export const resolveExecRequest = (id: string, b: ResolveInput) => apiPost<ExecRequestDetail>(`/execution/requests/${enc(id)}/resolve`, b);
+/** Cancels a resting limit order (or a request not yet sent). It only ever reduces exposure; it never places anything. */
+export const cancelExecRequest = (id: string, reason: string) => apiPost<ExecRequestDetail>(`/execution/requests/${enc(id)}/cancel`, { reason });
 export const resolveDiscrepancy = (id: number, note: string) => apiPost<Discrepancy>(`/execution/discrepancies/${id}/resolve`, { note });
 
 /** One pass now, exactly as the worker runs it: the same checks, never a forced send. */

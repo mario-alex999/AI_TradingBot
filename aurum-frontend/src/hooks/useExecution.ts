@@ -7,6 +7,7 @@ import {
   listDiscrepancies,
   listExecRequests,
   resetKillSwitch,
+  cancelExecRequest,
   resolveDiscrepancy,
   resolveExecRequest,
   runExecutionPass,
@@ -70,5 +71,6 @@ function useAction<A, R>(fn: (a: A) => Promise<R>) {
 export const useSetKillSwitch = () => useAction((b: KillSwitchInput) => setKillSwitch(b));
 export const useResetKillSwitch = () => useAction((a: { id: number; reason: string }) => resetKillSwitch(a.id, a.reason));
 export const useResolveRequest = () => useAction((a: { id: string; body: ResolveInput }) => resolveExecRequest(a.id, a.body));
+export const useCancelRequest = () => useAction((a: { id: string; reason: string }) => cancelExecRequest(a.id, a.reason));
 export const useResolveDiscrepancy = () => useAction((a: { id: number; note: string }) => resolveDiscrepancy(a.id, a.note));
 export const useRunExecution = () => useAction(() => runExecutionPass());

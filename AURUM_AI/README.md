@@ -277,7 +277,8 @@ Start with [docs/MODULE_06_README.md](docs/MODULE_06_README.md). n8n in Docker: 
 ## Module 07 - Human Approval and Trade Management Engine
 
 Every trade idea needs an explicit, signed-in person to approve it, after Module 06 and 14 server-side checks.
-**APPROVE** creates an execution *request* for Module 09, which re-checks it before sending it to the DEMO account.
+**APPROVE** creates an execution *request* for Module 09, which re-checks it and places it on the DEMO account as a limit
+order at the approved entry (never a market order).
 Module 07 never places, modifies or closes a trade and never connects to MT5. A Module 06 BLOCK can never be approved.
 
 ```
@@ -326,8 +327,11 @@ Start with [docs/MODULE_08_README.md](docs/MODULE_08_README.md).
 
 The only part of AURUM that places, modifies or closes an order. It takes trades a person approved in Module 07,
 re-verifies the approval and a fresh Module 06 assessment, checks the account, symbol, price, spread, stops, volume and
-margin, then sends **one** order to an allowed **DEMO** account (MetaApi). Uncertain outcomes are reconciled against the
-account and never re-sent. A kill switch holds new orders without touching open positions. Live trading is disabled in
+margin, then places **one limit order at the approved entry** (stop-loss and take-profit attached, never a market order)
+on an allowed **DEMO** account (MetaApi). It fills only if the price reaches the entry, and Module 09 cancels it when the
+trade idea expires, the take-profit is reached first, or someone presses Stop execution. Uncertain outcomes are
+reconciled against the account and never re-sent. A kill switch holds new orders and cancels waiting limit orders without
+touching open positions. Live trading is disabled in
 code, and the module **ships switched off** (`EXECUTION_MODE=off`; `dry_run` runs every check without sending).
 n8n never talks to MT5 or the broker. Tested with a mock broker and a mocked MetaApi only.
 

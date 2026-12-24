@@ -1,14 +1,17 @@
 # Module 09 - MT5 trade execution (DEMO accounts only)
 
 Module 09 is the only part of AURUM that places, modifies or closes an order at the broker. It takes the trades a person
-approved in Module 07, checks every one again, and sends it to an allowed **DEMO** MT5 account. Live (real-money)
-trading is disabled in code: an account that does not report itself as DEMO is refused before any order.
+approved in Module 07, checks every one again, and places it on an allowed **DEMO** MT5 account as a **limit order at the
+approved entry**, with the approved stop-loss and take-profit attached. It never enters with a market order. Live
+(real-money) trading is disabled in code: an account that does not report itself as DEMO is refused before any order.
 
 It ships **switched off** (`EXECUTION_MODE=off`). Nothing is sent until the owner turns it on.
 
 > **Testing status.** Module 09 has been tested against a scripted mock broker and against a mock of MetaApi's REST API
-> only. It has **not** yet been run against a real MetaApi demo account. Follow the demo validation procedure below
-> before you rely on it.
+> only. It has **not** yet placed an order on a real MetaApi demo account (dry runs ran against the live account on
+> 2026-12-24). The limit-order request body follows the MetaApi SDK (`ORDER_TYPE_BUY_LIMIT` / `ORDER_TYPE_SELL_LIMIT`
+> with `openPrice` and `expiration`, `ORDER_CANCEL` with `orderId`). Follow the demo validation procedure below before
+> you rely on it.
 
 ## Where it sits
 
@@ -18,11 +21,13 @@ Module 05 idea → Module 06 risk (PASS) → Module 07 human approval → execut
                                        Module 09 (worker step "execution", every tick)
                                          1. re-verify the Module 07 approval and payload hash
                                          2. re-validate the Module 06 assessment (fresh, unconsumed)
-                                         3. check account, symbol, quote, price, spread, stops, volume, margin, caps
+                                         3. check account, symbol, trade idea, quote, price, spread, stops, volume,
+                                            margin, caps
                                          4. claim the request (one sender), consume the Module 06 assessment
-                                         5. ONE broker call, never retried
+                                         5. ONE broker call, never retried: a LIMIT order at the approved entry
                                          6. record the outcome, report it to Module 07, publish events
-                                         7. reconcile anything uncertain against the account
+                                         7. watch the resting order: filled, or cancelled when no longer wanted
+                                         8. reconcile anything uncertain against the account
 ```
 
 n8n never talks to MT5 or to the broker. WF08-06 and WF08-07 only report what Module 07 and Module 09 recorded.
@@ -32,8 +37,10 @@ n8n never talks to MT5 or to the broker. WF08-06 and WF08-07 only report what Mo
 | `EXECUTION_MODE` | What happens |
 | --- | --- |
 | `off` (default) | Nothing is picked up or sent. Approved trades wait in the Module 07 queue. Requests already sent are still reconciled. |
-| `dry_run` | Every check runs against the live demo account, and a request that would be sent ends as `DRY_RUN_READY`. No order is sent. Only definite rejections are reported to Module 07. |
-| `demo` | Requests that pass every check are sent to the allowed DEMO account. |
+| `dry_run` | Every check runs against the live demo account, and a request that would be placed ends as `DRY_RUN_READY` (its history shows the limit order it would place). No order is sent. Only definite rejections are reported to Module 07. A limit order still resting from demo mode is cancelled. |
+| `demo` | Requests that pass every check are placed on the allowed DEMO account as limit orders. |
+
+In `off` and `dry_run`, resting limit orders left from demo mode are cancelled on the next pass.
 
 There is no `live` mode.
 
@@ -41,14 +48,20 @@ There is no `live` mode.
 
 ```
 RECEIVED ──► WAITING ──► (expires after EXECUTION_MAX_WAIT_MINUTES) EXPIRED
-   │            │
+   │            │          (a wait for the price to come back to the entry has no such limit: see below)
    │            └──► SUBMITTING
    ├──► DRY_RUN_READY (dry run only)
-   ├──► REJECTED (a check failed for good)
-   └──► SUBMITTING ──► FILLED | PARTIALLY_FILLED | ACCEPTED | MODIFIED | CLOSED | REJECTED
-                  └──► UNKNOWN ──► (found at the broker) outcome
-                              └──► (not found after EXECUTION_UNKNOWN_REVIEW_MINUTES) MANUAL_REVIEW ──► outcome | FAILED (a person decides)
+   ├──► REJECTED (a check failed for good, or a person cancelled it before it was sent)
+   └──► SUBMITTING ──► PLACED (new trade: limit order resting at the broker)
+                  │       ├──► FILLED | PARTIALLY_FILLED (the price reached the entry)
+                  │       ├──► CANCELLED (see "Resting limit orders")
+                  │       └──► MANUAL_REVIEW (the order vanished and nothing at the broker explains it)
+                  ├──► FILLED | PARTIALLY_FILLED | MODIFIED | CLOSED | REJECTED
+                  └──► UNKNOWN ──► (found at the broker) PLACED or outcome
+                              └──► (not found after EXECUTION_UNKNOWN_REVIEW_MINUTES) MANUAL_REVIEW ──► outcome | CANCELLED | FAILED (a person decides)
 ```
+
+`ACCEPTED` appears only on requests recorded before limit orders existed.
 
 Nothing returns to an open state after `SUBMITTING`. Every transition is stored in `execution_transitions`, which the
 database keeps append-only (a trigger refuses updates and deletes).
@@ -65,18 +78,53 @@ All of these run on every pass; any failure is recorded on the request with its 
 * **Module 06** - the assessment is PASS, active, unexpired and not yet consumed. It is consumed just before sending, so
   it cannot be reused.
 * **Instrument** - the AURUM symbol maps to a broker symbol (`config/instruments.yaml`); no substitute is ever used; the
-  symbol is fully tradable.
+  symbol is fully tradable and accepts limit orders.
+* **Trade idea** - the Module 07 trade idea behind the approval is still active and has not expired.
 * **Quote** - the broker quote is younger than `EXECUTION_QUOTE_MAX_AGE_SECONDS` (older means the market is closed or the
   feed is stale: wait).
-* **Price** - the market is within `EXECUTION_MAX_ENTRY_DEVIATION` of the stop distance from the approved entry, and the
-  stop has not already been passed.
+* **Price** - the stop-loss and take-profit have not already been passed (otherwise rejected), and the price is on the
+  side of the entry where a limit order can rest: a BUY LIMIT below the ask, a SELL LIMIT above the bid, at least the
+  broker's stops level away. If the price is already through the entry, the request **waits for the price to come
+  back**; Module 09 never falls back to a market order. This wait is not limited by `EXECUTION_MAX_WAIT_MINUTES`: it ends
+  when the price returns, the trade idea expires, or Module 06 no longer validates the assessment (in practice Module 06
+  assessments expire about 15 minutes after approval, so a trade whose price ran through the entry before it was placed
+  is usually rejected rather than placed late).
 * **Spread** - no wider than `EXECUTION_MAX_SPREAD_FRACTION` of the stop distance (otherwise wait).
-* **Stops** - stop loss and take profit respect the broker's stops level and freeze level.
+* **Stops** - stop-loss and take-profit at least the broker's stops level from the entry.
 * **Volume** - the approved size rounded **down** to the broker's volume step; never up; refused below the minimum.
-* **Margin** - an estimate against free margin (the broker has the final word).
-* **Daily cap** - at most `EXECUTION_MAX_ORDERS_PER_DAY` orders per UTC day (checked again under the lock).
+* **Margin** - an estimate at the entry price against free margin (the broker has the final word).
+* **Daily cap** - at most `EXECUTION_MAX_ORDERS_PER_DAY` orders per UTC day (checked again under the lock). A limit order
+  counts when it is placed.
 
-Market orders only. Pending orders and trailing stops are not supported and are rejected with a clear reason.
+## Resting limit orders
+
+Every new trade is a `BUY_LIMIT` or `SELL_LIMIT` at the approved entry, rounded to the symbol's digits, with the stop-loss
+and take-profit attached. Module 06 checks the risk at the moment the order is placed and the assessment is consumed
+then; the order carries exactly the approved entry, stop and volume, so the risk at the fill is the risk that was
+assessed. The order's lifetime is the trade idea's expiry, capped at `EXECUTION_LIMIT_MAX_HOURS`. When the symbol allows
+it (`SYMBOL_EXPIRATION_SPECIFIED`) the broker is given the same expiry, so the order also lapses if AURUM stops running;
+otherwise the order is good-till-cancelled and AURUM cancels it on time.
+
+On every pass Module 09 looks at each resting order (`PLACED`):
+
+| What it finds | What happens |
+| --- | --- |
+| A position with the order's client id | `FILLED` (or `PARTIALLY_FILLED`; the unfilled rest is cancelled). Module 07 is told `filled`; the position is tracked like any other. |
+| A filling deal but no open position | `FILLED`, position already closed (stop or target hit between passes). |
+| The trade idea expired or was withdrawn, or the order reached its expiry | Cancelled at the broker → `CANCELLED`. |
+| A global, account or symbol kill switch (Stop execution) covers it | Cancelled at once, when the switch is turned on, not on the next pass. |
+| The take-profit was reached before the entry filled | Cancelled: the setup has played out without this trade. |
+| A person pressed **Cancel limit order** on the Trade Execution page | Cancelled, recorded with their name and reason. |
+| `EXECUTION_MODE` is no longer `demo` | Cancelled. |
+| The broker's order history shows it expired, cancelled or rejected | `CANCELLED`, nothing filled. |
+| Nothing at all (not pending, no position, deal or history) | Looked for again; after `EXECUTION_UNKNOWN_REVIEW_MINUTES` → `MANUAL_REVIEW`. |
+
+A cancel only ever reduces exposure, so a cancel that the broker refuses or does not answer is tried again on the next
+pass (a refusal usually means the order just filled, which the next pass records). The order itself is never sent
+again. A cancelled order is reported to Module 07 as `cancelled`: the approval ends as `EXECUTION_FAILED` with a
+normal-priority "Limit order cancelled" notification rather than a failure alarm.
+
+Trailing stops and changing a resting order's price are not supported.
 
 ## Duplicates and uncertain outcomes
 
@@ -84,7 +132,8 @@ Market orders only. Pending orders and trailing stops are not supported and are 
 * The request is claimed with a version-checked update under a database advisory lock, so two workers can never both
   send it. Exactly one broker attempt row may exist per request.
 * The broker call is never retried. A timeout or server error after sending makes the request `UNKNOWN`: Module 09
-  searches the account's positions, deals and orders for its `clientId`. If found, the real outcome is recorded; if not
+  searches the account's positions, deals, pending orders and order history for its `clientId`. If found, the real
+  outcome is recorded (a resting order becomes `PLACED`); if not
   found within `EXECUTION_UNKNOWN_REVIEW_MINUTES`, it becomes `MANUAL_REVIEW` and an alert goes out. An admin checks the
   account and settles it from the dashboard. A worker that dies mid-send is caught the same way after 60 seconds.
 
@@ -102,8 +151,9 @@ In demo mode each pass also compares the account with AURUM's records and report
 
 ## Kill switch
 
-Global, per account or per instrument. It holds new orders and modifications. It **never** closes or changes an open
-position, and closing a position stays possible while it is on. Turning it on or off needs a reason and is recorded with
+Global, per account or per instrument (the dashboard's **Stop execution** button). It holds new orders and
+modifications, and cancels AURUM's resting limit orders in its scope straight away. It **never** closes or changes an
+open position, and closing a position stays possible while it is on. Turning it on or off needs a reason and is recorded with
 the person's name; it publishes `execution.kill_switch.activated` / `reset` and sends an alert. Roles: admin and trader
 (`execution:protect`). Service tokens can never use it.
 
@@ -115,10 +165,9 @@ the person's name; it publishes `execution.kill_switch.activated` / `reset` and 
 | `EXECUTION_ALLOWED_LOGINS` | empty | Comma-separated MT5 logins that may trade. Empty means no account may trade (health shows degraded in demo mode). |
 | `EXECUTION_METAAPI_TOKEN` | blank | MetaApi token with trading rights. Blank uses `METAAPI_TOKEN`. Store it as a sensitive variable. |
 | `METAAPI_ACCOUNT_ID` | - | The MetaApi account (shared with the read-only feed). |
-| `EXECUTION_MAX_ENTRY_DEVIATION` | `0.25` | Share of the stop distance the price may be away from entry. |
-| `EXECUTION_MAX_WAIT_MINUTES` | `10` | A request still waiting after this long expires. |
-| `EXECUTION_MAX_ORDERS_PER_DAY` | `5` | Orders per UTC day. |
-| `EXECUTION_SLIPPAGE_POINTS` | `20` | Slippage allowed on market orders. |
+| `EXECUTION_LIMIT_MAX_HOURS` | `24` | A limit order never rests longer than this, even when the trade idea is valid for longer. |
+| `EXECUTION_MAX_WAIT_MINUTES` | `10` | A request held before placing (stale quote, kill switch, daily cap, broker down) expires after this long. Waiting for the price to come back to the entry is not limited by it. |
+| `EXECUTION_MAX_ORDERS_PER_DAY` | `5` | Orders placed per UTC day. |
 | `EXECUTION_QUOTE_MAX_AGE_SECONDS` | `30` | Older quotes mean wait. |
 | `EXECUTION_MAX_SPREAD_FRACTION` | `0.3` | Spread limit as a share of the stop distance. |
 | `EXECUTION_UNKNOWN_REVIEW_MINUTES` | `5` | Unknown outcome not found after this long goes to manual review. |
@@ -155,6 +204,7 @@ through Telegram. Telegram messages only inform: you approve in the AURUM dashbo
 | GET | `/requests` | `?status=&symbol=&kind=&since=&until=&limit=&offset=` |
 | GET | `/requests/{id}` | one request with its checks, state history and broker attempt |
 | POST | `/requests/{id}/resolve` | `{outcome, note, positionId?, executedVolume?, fillPrice?}` - admin, human only |
+| POST | `/requests/{id}/cancel` | `{reason}` - cancel a resting limit order (or a request not yet sent); admin or trader, human only. It only ever reduces exposure |
 | GET | `/discrepancies` | `?includeResolved=` |
 | POST | `/discrepancies/{id}/resolve` | `{note}` - admin, human only |
 | GET | `/protection` | kill switches, allowed logins, limits, policy |
@@ -163,20 +213,24 @@ through Telegram. Telegram messages only inform: you approve in the AURUM dashbo
 | GET | `/statistics` | `?since=` |
 | POST | `/run` | one pass now, exactly as the worker runs it - `orchestration:operate`, human only |
 
-There is deliberately no endpoint that submits an order.
+There is deliberately no endpoint that submits or places an order.
 
 ## Events (Module 08 outbox, source `module_09`)
 
-`execution.request.received`, `execution.order.accepted`, `execution.order.rejected`, `execution.order.partially_filled`,
-`execution.order.filled`, `execution.position.opened`, `execution.position.modified`, `execution.position.closed`,
+`execution.request.received`, `execution.submitted`, `execution.order.placed`, `execution.order.cancelled`,
+`execution.order.rejected`, `execution.order.partially_filled`, `execution.order.filled`, `execution.position.opened`, `execution.position.modified`, `execution.position.closed`,
 `execution.outcome.unknown`, `execution.reconciliation.required`, `execution.reconciliation.completed`,
 `execution.kill_switch.activated`, `execution.kill_switch.reset`. Results also go to Module 07 through
-`/approvals/execution/results` (`submitted`, `filled`, `partial`, `accepted`, `rejected`, `failed`).
+`/approvals/execution/results` (`submitted` when sent and while the limit order rests, `filled`, `partial`, `cancelled`,
+`rejected`, `failed`). `execution.order.accepted` appears only for requests recorded before limit orders existed.
 
-## Database (migration `0018_trade_execution.sql`)
+## Database (migrations `0018_trade_execution.sql`, `0019_execution_limit_orders.sql`)
 
-`execution_requests` (one row per Module 07 hand-off, environment always `DEMO`), `execution_transitions` (append-only),
-`execution_attempts` (one broker call per request), `execution_discrepancies`, `execution_protection`.
+`execution_requests` (one row per Module 07 hand-off, environment always `DEMO`; 0019 adds `order_expires_at`,
+`cancel_reason`, `cancel_requested_at`, `cancel_requested_by` and `order_missing_since` for resting limit orders),
+`execution_transitions` (append-only; also records each cancel attempt), `execution_attempts` (the one call that placed
+the order), `execution_discrepancies`, `execution_protection`. The hosted API applies pending migrations on its next cold
+start.
 
 ## Command line
 
@@ -190,12 +244,16 @@ python -m aurum.cli execution account     # live demo account (login masked)
 ## Demo validation procedure
 
 1. Set the MetaApi account to the demo **trading** password (above) and set `EXECUTION_ALLOWED_LOGINS` to that login.
-2. Set `EXECUTION_MODE=dry_run`, redeploy, approve one small trade, and check the Trade Execution page: the request
-   should reach `DRY_RUN_READY` with every check green, and nothing should appear in the broker app.
-3. Switch to `EXECUTION_MODE=demo`, approve one minimum-size trade and confirm in the broker app that one position with
-   the comment `AURUM` opened at the approved stop and target.
-4. Turn the kill switch on, approve another trade and confirm it waits. Reset it.
-5. Close the position from Trade Approvals (position management) and confirm it closes once.
+2. Set `EXECUTION_MODE=dry_run`, redeploy, approve one small trade whose entry the price has not reached yet, and check
+   the Trade Execution page: the request should reach `DRY_RUN_READY` with every check green (the price check names the
+   limit order it would place), and nothing should appear in the broker app.
+3. Switch to `EXECUTION_MODE=demo`, approve one minimum-size trade and confirm in the broker app that one **pending**
+   limit order with the comment `AURUM` sits at the approved entry with the approved stop and target, and that the
+   request shows **Limit order waiting**.
+4. Press **Cancel limit order** on it (or turn the kill switch on) and confirm the pending order disappears from the
+   broker app and the request shows **Cancelled**. Reset the kill switch.
+5. Approve another trade whose entry is close to the price, let it fill, and confirm one position opened at the entry.
+   Close it from Trade Approvals (position management) and confirm it closes once.
 
 ## Security
 
@@ -206,7 +264,10 @@ python -m aurum.cli execution account     # live demo account (login masked)
 
 ## Limitations
 
-* Market orders only; no pending orders, no trailing stop.
+* New trades are limit orders only (by design); no stop orders, no trailing stop, and a resting order's price cannot be
+  changed (cancel it and approve a new trade).
+* A resting order is not re-checked by Module 06 after it is placed; exposure from other trades approved meanwhile is
+  assessed by Module 06 for those trades.
 * The margin check is an estimate.
 * MetaApi is the only real adapter; a native Windows MT5 terminal adapter is not built.
 * Tested with mocks only (see the testing status above).
@@ -215,7 +276,11 @@ python -m aurum.cli execution account     # live demo account (login masked)
 
 ## Tests
 
-`tests/execution/test_module09_execution.py` (engine, state machine, checks, duplicates, concurrency, unknown outcomes,
-kill switch, management, reconciliation), `tests/execution/test_metaapi_broker.py` (MetaApi adapter against a mocked
-REST API), `tests/execution/test_execution_api.py` (sign-in, roles, human-only controls, no order endpoint), and
-`aurum-frontend/src/test/execution.test.tsx` (dashboard).
+`tests/execution/test_module09_execution.py` (engine, state machine, checks, limit orders: placing at the entry, waiting
+when the price is through it without ever sending a market order, expiry, kill switch, take-profit first, cancel by a
+person, partial fills, refused and unanswered cancels, orders expired or vanished at the broker; duplicates, concurrency,
+unknown outcomes, management, reconciliation), `tests/execution/test_metaapi_broker.py` (MetaApi adapter against a mocked
+REST API, including the limit-order, cancel and order-history calls), `tests/execution/test_execution_api.py` (sign-in,
+roles, human-only controls, cancel endpoint, no order endpoint), `aurum-frontend/src/test/execution.test.tsx` (dashboard,
+waiting order and Cancel limit order) and `aurum-frontend/src/test/approvals.test.tsx` (the approval dialog says it is a
+limit order).

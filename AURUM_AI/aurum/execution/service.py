@@ -5,24 +5,32 @@ One pass (:meth:`ExecutionService.run_once`, the Module 08 worker step ``executi
 
 1. Take new hand-offs from Module 07's queue and record each as an execution request (RECEIVED).
 2. For every request not yet sent, run all checks (below). A request that fails a check that cannot change is REJECTED;
-   one that may pass later (price away from entry, stale quote, daily cap, kill switch, broker unreachable) WAITS, and
-   EXPIRES after EXECUTION_MAX_WAIT_MINUTES. In dry-run mode a request that passes is recorded as DRY_RUN_READY and
-   nothing is sent or reported.
+   one that may pass later (stale quote, daily cap, kill switch, broker unreachable) WAITS, and EXPIRES after
+   EXECUTION_MAX_WAIT_MINUTES. One whose price is already through the entry (a limit order there cannot be placed)
+   waits for the price to come back for as long as the trade idea and Module 06 allow. In dry-run mode a request that
+   passes is recorded as DRY_RUN_READY and nothing is sent or reported.
 3. In demo mode, a request that passes is claimed (SUBMITTING, version-checked, committed under Module 09's lock),
-   Module 06 marks its assessment consumed, and exactly one broker call is made. The broker's answer decides the state;
-   a timeout leaves it UNKNOWN.
+   Module 06 marks its assessment consumed, and exactly one broker call places a LIMIT order at the approved entry with
+   the stop-loss and take-profit attached (never a market order). The broker's answer decides the state (PLACED when
+   the order rests); a timeout leaves it UNKNOWN.
 4. Requests in flight (UNKNOWN, or SUBMITTING left by a crash) are reconciled against the account by client id. One that
    cannot be found goes to MANUAL_REVIEW and a person is alerted. Nothing is ever sent twice.
-5. Positions Module 09 opened are synchronised into Module 07, and the account is compared with AURUM's records;
+5. Resting limit orders (PLACED) are watched: filled -> FILLED; cancelled when the trade idea expires or is withdrawn, a
+   kill switch covers it, a person cancels it, the take-profit is reached before the entry, EXECUTION_LIMIT_MAX_HOURS
+   pass, or the mode is no longer demo. A cancel may be sent again on a later pass (it only ever reduces exposure); the
+   order itself never is.
+6. Positions Module 09 opened are synchronised into Module 07, and the account is compared with AURUM's records;
    differences are recorded as discrepancies and escalated, never corrected by trading.
 
 Checks for a new trade: the global/account/symbol kill switch; Module 07's authorisation (hand-off payload hash, approval
 status, approved symbol/direction/stops/volume/assessment and approvers); the account (DEMO only, allow-listed login, the
 approved account, trading allowed, not the investor password); Module 06's validation of the assessment (decision,
 expiry, unused, configuration, locks) and its approved volume; the controlled symbol mapping and the broker's symbol
-specification (trade mode, order types); quote freshness; the price still between the stop-loss and take-profit and
-within EXECUTION_MAX_ENTRY_DEVIATION of the stop distance from the approved entry; the spread; the broker's stop level;
-volume rounded *down* to the lot step within the broker's limits; an estimated margin check; and the daily order cap.
+specification (trade mode, limit orders allowed); the trade idea still active and unexpired; quote freshness; the price
+still between the stop-loss and take-profit and on the side of the entry where a limit order can rest (a SELL LIMIT above
+the bid, a BUY LIMIT below the ask, at least the broker's stop level away); the spread; the stops at least the broker's
+stop level from the entry; volume rounded *down* to the lot step within the broker's limits; an estimated margin check
+at the entry; and the daily order cap.
 """
 from __future__ import annotations
 
@@ -84,6 +92,11 @@ class _Wait(Exception):
     """A check that may pass later."""
 
 
+class _WaitForPrice(_Wait):
+    """The price is through the entry, so a limit order there cannot rest yet. Not limited by EXECUTION_MAX_WAIT_MINUTES:
+    the trade idea's expiry and Module 06's validation end the wait."""
+
+
 class _Reject(Exception):
     """A check that cannot pass: nothing is sent, Module 07 is told."""
 
@@ -101,6 +114,17 @@ def utc(t: datetime | None) -> datetime | None:
     if t is None:
         return None
     return t.replace(tzinfo=UTC) if t.tzinfo is None else t.astimezone(UTC)
+
+
+def _parse(v: Any) -> datetime | None:
+    if v is None or v == "":
+        return None
+    if isinstance(v, datetime):
+        return utc(v)
+    try:
+        return utc(datetime.fromisoformat(str(v).replace("Z", "+00:00")))
+    except ValueError:
+        return None
 
 
 def client_id_for(execution_request_id: str) -> str:
@@ -305,7 +329,8 @@ class ExecutionService:
                     payload_hash=str(it.get("payload_hash") or ""), correlation_id=p.get("correlation_id"),
                     account_login=p.get("account_reference"), symbol=(p.get("symbol") or "").upper() or None,
                     action=p.get("direction") if kind == "trade" else p.get("action"),
-                    order_type="MARKET" if kind == "trade" else MANAGEMENT_ACTIONS.get(str(p.get("action")), p.get("action")),
+                    order_type=f"{str(p.get('direction') or '').upper()}_LIMIT" if kind == "trade"
+                    else MANAGEMENT_ACTIONS.get(str(p.get("action")), p.get("action")),
                     requested_volume=D(p.get("approved_volume")), requested_price=D((p.get("entry") or {}).get("price"))
                     if isinstance(p.get("entry"), dict) else None, stop_loss=D(p.get("stop_loss")),
                     take_profit=D(p.get("take_profit")), position_id=p.get("position_id"),
@@ -352,8 +377,9 @@ class ExecutionService:
             self._emit_plain(s, "execution.kill_switch.activated", {"protection_id": pid, "scope": scope, "target": target,
                                                                     "reason": reason, "by": who.username}, f"m09:ks:on:{pid}")
         self._alert(None, f"ks:{pid}", f"Execution stopped ({scope}{f' {target}' if target else ''})",
-                    f"{who.username} activated the Module 09 kill switch: {reason}. New orders are held; open positions are "
-                    f"not touched.", "high")
+                    f"{who.username} activated the Module 09 kill switch: {reason}. New orders are held and resting limit "
+                    f"orders it covers are cancelled; open positions are not touched.", "high")
+        self.sweep_orders()                         # cancel the resting limit orders it covers now, not on the next pass
         return self.protection()
 
     def reset_kill_switch(self, who: Any, protection_id: int, body: dict[str, Any]) -> dict[str, Any]:
@@ -393,6 +419,8 @@ class ExecutionService:
                 ExecutionRequest.status.in_(ST.OPEN)).order_by(ExecutionRequest.first_seen_at)).scalars())
             flight_ids = list(s.execute(select(ExecutionRequest.execution_request_id).where(
                 ExecutionRequest.status.in_(ST.IN_FLIGHT))).scalars())
+            resting_ids = list(s.execute(select(ExecutionRequest.execution_request_id).where(
+                ExecutionRequest.status.in_(ST.RESTING)).order_by(ExecutionRequest.submitted_at)).scalars())
             tracked = s.execute(select(func.count()).select_from(ExecutionRequest).where(
                 ExecutionRequest.position_open.is_(True))).scalar_one()
             unreported = [r for r, st, rep, mode in s.execute(select(
@@ -403,7 +431,7 @@ class ExecutionService:
             self._report(rid)
         if self.mode == "off":
             open_ids = []                          # nothing new is checked or sent while off
-        if not open_ids and not flight_ids and not (tracked and self.mode == "demo"):
+        if not open_ids and not flight_ids and not resting_ids and not (tracked and self.mode == "demo"):
             return {**out, "checked": 0}
         broker: BrokerAdapter | None = None
         account: AccountInfo | None = None
@@ -418,6 +446,9 @@ class ExecutionService:
             for rid in flight_ids:
                 if broker is not None and account is not None:
                     results[rid] = self.reconcile_request(rid, broker)
+            for rid in resting_ids:                # resting limit orders: filled? still wanted? (any mode: may cancel)
+                if broker is not None and account is not None:
+                    results[rid] = self.watch_order(rid, broker, account)
             for rid in open_ids:
                 if self.timer() - start > budget:
                     results[rid] = "deferred (time budget)"
@@ -454,7 +485,7 @@ class ExecutionService:
         except _Reject as exc:
             return self._finish_unsent(rid, ST.REJECTED, str(exc), checks)
         except _Wait as exc:
-            return self._wait(rid, str(exc), checks)
+            return self._wait(rid, str(exc), checks, limited=not isinstance(exc, _WaitForPrice))
         except BrokerError as exc:
             checks["broker"] = {"ok": False, "detail": str(exc)[:300]}
             return self._wait(rid, f"Broker error during checks: {exc}", checks)
@@ -472,6 +503,10 @@ class ExecutionService:
         ins: TradeInstruction = plan["instruction"]
         row.checks, row.checks_run = jsonable(checks), row.checks_run + 1
         row.broker_symbol, row.volume, row.market_price = plan.get("broker_symbol"), ins.volume, plan.get("price")
+        if plan.get("order_expires_at") is not None:
+            row.order_expires_at = plan["order_expires_at"]
+        if ins.open_price is not None:
+            row.order_type = ins.action
         if plan.get("account_login"):
             row.account_login = plan["account_login"]
         if ins.stop_loss is not None:
@@ -479,14 +514,14 @@ class ExecutionService:
         if ins.take_profit is not None:
             row.take_profit = ins.take_profit
 
-    def _wait(self, rid: str, reason: str, checks: dict[str, Any]) -> str:
+    def _wait(self, rid: str, reason: str, checks: dict[str, Any], limited: bool = True) -> str:
         max_wait = timedelta(minutes=int(getattr(self.settings, "execution_max_wait_minutes", 10)))
         with self.write() as s:
             row = s.get(ExecutionRequest, rid)
             if row.status not in ST.OPEN:
                 return row.status
             row.checks, row.checks_run = jsonable(checks), row.checks_run + 1
-            expired = self.mode == "demo" and self.now() - utc(row.first_seen_at) > max_wait
+            expired = limited and self.mode == "demo" and self.now() - utc(row.first_seen_at) > max_wait
         if expired:
             return self._finish_unsent(rid, ST.EXPIRED, f"Not executed: still waiting after {max_wait} ({reason}).", checks)
         with self.write() as s:
@@ -620,9 +655,17 @@ class ExecutionService:
                 (spec.trade_mode == "SHORTONLY" and direction == "BUY"):
             checks["symbol"] = {"ok": False, "detail": f"trade mode {spec.trade_mode}"}
             raise _Reject(f"{broker_symbol} does not allow a {direction} now (trade mode {spec.trade_mode}).")
-        if spec.order_types and "MARKET" not in spec.order_types:
-            raise _Reject(f"{broker_symbol} does not accept market orders.")
+        if spec.order_types and "LIMIT" not in spec.order_types:
+            checks["symbol"] = {"ok": False, "detail": f"{broker_symbol} does not accept limit orders"}
+            raise _Reject(f"{broker_symbol} does not accept limit orders, and Module 09 never enters with a market order.")
         checks["symbol"] = {"ok": True, "detail": f"{symbol} -> {broker_symbol}, trade mode {spec.trade_mode}"}
+        # the trade idea: a limit order is only placed (and only kept) while the idea behind it is still valid
+        idea_stop = self._idea_problem(a)
+        if idea_stop:
+            checks["idea"] = {"ok": False, "detail": idea_stop}
+            raise _Reject(f"Not placed: {idea_stop}.")
+        order_expires = self._order_expiry(a)
+        checks["idea"] = {"ok": True, "detail": f"valid until {order_expires.isoformat()}"}
         # quote
         q = broker.quote(broker_symbol)
         if q is None:
@@ -642,22 +685,30 @@ class ExecutionService:
         if tp is not None and sign * (tp - price) <= 0:
             checks["price"] = {"ok": False, "detail": f"price {price} beyond take-profit {tp}"}
             raise _Reject(f"The price ({price}) has already passed the take-profit ({tp}).")
+        # limit order at the approved entry: a BUY LIMIT rests below the ask, a SELL LIMIT above the bid, at least the
+        # broker's stop level away. When the price is already through the entry the order cannot rest there, and Module 09
+        # never falls back to a market order: it waits for the price to come back.
+        limit_price = round_price(entry, spec.digits)
+        min_dist = spec.point * spec.stops_level
+        room = sign * (price - limit_price)            # > 0: the price still has to come to the entry
+        if room < max(min_dist, spec.point):
+            checks["price"] = {"ok": False, "detail": f"price {price} is through the entry {limit_price} "
+                                                      f"(a {direction} LIMIT needs the price {'above' if sign > 0 else 'below'} "
+                                                      f"{limit_price + sign * min_dist})"}
+            raise _WaitForPrice(f"The price ({price}) is already through the approved entry ({limit_price}), so a "
+                                f"{direction} LIMIT cannot rest there. Waiting for the price to move back; no market order "
+                                f"is ever sent.")
+        checks["price"] = {"ok": True, "detail": f"{direction} LIMIT at {limit_price}; price {price} is {room} away"}
         stop_dist = abs(entry - sl)
-        dev_limit = stop_dist * Decimal(str(getattr(self.settings, "execution_max_entry_deviation", 0.25)))
-        if abs(price - entry) > dev_limit:
-            checks["price"] = {"ok": False, "detail": f"price {price} is {abs(price - entry)} from entry {entry} (limit {dev_limit})"}
-            raise _Wait(f"The price ({price}) is too far from the approved entry ({entry}); waiting.")
-        checks["price"] = {"ok": True, "detail": f"{abs(price - entry)} from entry (limit {dev_limit})"}
         spread = q.ask - q.bid
         spread_limit = stop_dist * Decimal(str(getattr(self.settings, "execution_max_spread_fraction", 0.3)))
         if spread > spread_limit:
             checks["spread"] = {"ok": False, "detail": f"{spread} > {spread_limit}"}
             raise _Wait(f"The spread ({spread}) is too wide for this stop ({spread_limit} allowed).")
         checks["spread"] = {"ok": True, "detail": f"{spread}"}
-        min_dist = spec.point * spec.stops_level
-        if abs(price - sl) < min_dist or (tp is not None and abs(tp - price) < min_dist):
-            checks["stop_level"] = {"ok": False, "detail": f"stops must be at least {min_dist} from the price"}
-            raise _Wait(f"The stop-loss or take-profit is closer than the broker's stop level ({min_dist}).")
+        if abs(limit_price - sl) < min_dist or (tp is not None and abs(tp - limit_price) < min_dist):
+            checks["stop_level"] = {"ok": False, "detail": f"stops must be at least {min_dist} from the entry"}
+            raise _Reject(f"The stop-loss or take-profit is closer to the entry than the broker's stop level ({min_dist}).")
         checks["stop_level"] = {"ok": True, "detail": f"minimum distance {min_dist}"}
         # volume: never rounded up
         vol = floor_to_step(approved, spec.volume_step)
@@ -669,9 +720,9 @@ class ExecutionService:
             checks["volume"] = {"ok": False, "detail": f"{vol} above maximum {spec.max_volume}"}
             raise _Reject(f"The approved volume {vol} is above the broker maximum {spec.max_volume}.")
         checks["volume"] = {"ok": True, "detail": f"approved {approved}, sending {vol} (step {spec.volume_step})"}
-        # margin (estimate: contract size x price / leverage, in the symbol's quote currency)
+        # margin (estimate at the entry: contract size x price / leverage, in the symbol's quote currency)
         if spec.contract_size and account.leverage:
-            need = vol * spec.contract_size * price / Decimal(account.leverage)
+            need = vol * spec.contract_size * limit_price / Decimal(account.leverage)
             if need > account.free_margin:
                 checks["margin"] = {"ok": False, "detail": f"estimated {need:.2f} > free {account.free_margin}"}
                 raise _Reject(f"Not enough free margin (needs about {need:.2f}, free {account.free_margin}).")
@@ -683,12 +734,31 @@ class ExecutionService:
             checks["daily_cap"] = {"ok": False, "detail": "EXECUTION_MAX_ORDERS_PER_DAY reached"}
             raise _Wait("Today's order limit (EXECUTION_MAX_ORDERS_PER_DAY) is reached.")
         checks["daily_cap"] = {"ok": True, "detail": f"{self._sent_today()} sent today"}
-        ins = TradeInstruction(action=direction, symbol=broker_symbol, client_id=client_id_for(rid), comment=COMMENT,
-                               magic=MAGIC, volume=vol, stop_loss=round_price(sl, spec.digits),
+        # the broker also expires the order at the same time when the symbol allows a specified expiry (a backstop if
+        # AURUM stops running); otherwise it is good-till-cancelled and AURUM cancels it
+        broker_expiry = order_expires if (not spec.expiration_modes or "SPECIFIED" in spec.expiration_modes) else None
+        ins = TradeInstruction(action=f"{direction}_LIMIT", symbol=broker_symbol, client_id=client_id_for(rid),
+                               comment=COMMENT, magic=MAGIC, volume=vol, stop_loss=round_price(sl, spec.digits),
                                take_profit=round_price(tp, spec.digits) if tp is not None else None,
-                               slippage_points=int(getattr(self.settings, "execution_slippage_points", 20)))
+                               open_price=limit_price, expires_at=broker_expiry)
         return {"instruction": ins, "broker_symbol": broker_symbol, "price": price, "account_login": account.login,
-                "assessment_id": str(p["risk_assessment_id"])}
+                "assessment_id": str(p["risk_assessment_id"]), "order_expires_at": order_expires}
+
+    def _idea_problem(self, approval: dict[str, Any]) -> str | None:
+        """Why the trade idea no longer supports a (resting) limit order, or None."""
+        status = approval.get("idea_status")
+        if status and status != "active":
+            return f"the trade idea is {status}"
+        exp = _parse(approval.get("idea_expires_at"))
+        if exp is not None and exp <= self.now():
+            return f"the trade idea expired at {exp.isoformat()}"
+        return None
+
+    def _order_expiry(self, approval: dict[str, Any]) -> datetime:
+        cap = self.now() + timedelta(hours=int(getattr(self.settings, "execution_limit_max_hours", 24)))
+        exp = _parse(approval.get("idea_expires_at"))
+        out = min(cap, exp) if exp is not None else cap
+        return out.replace(microsecond=0)
 
     def _sent_today(self) -> int:
         day = self.now().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -832,17 +902,22 @@ class ExecutionService:
             kind, action = row.kind, row.order_type
         fill: dict[str, Any] = {"broker_order_id": result.order_id, "position_id": result.position_id or None}
         if kind == "trade":
-            target = {"done": ST.FILLED, "partial": ST.PARTIALLY_FILLED, "placed": ST.ACCEPTED}[result.outcome]
+            target = {"done": ST.FILLED, "partial": ST.PARTIALLY_FILLED, "placed": ST.PLACED}[result.outcome]
             pos = self._find_position(broker, row.client_id, result.position_id)   # confirm with broker records
             if pos is not None:
                 fill.update(position_id=pos.position_id, executed_volume=pos.volume, fill_price=pos.open_price,
                             position_open=True)
-                if pos.volume < (row.volume or pos.volume):
-                    target = ST.PARTIALLY_FILLED
-            elif target != ST.ACCEPTED:
+                target = ST.PARTIALLY_FILLED if pos.volume < (row.volume or pos.volume) else ST.FILLED
+                reason = f"Broker confirmed: {result.code}; position {pos.position_id} open."
+            elif target == ST.PLACED:
+                reason = (f"Limit order placed: {row.order_type} {row.volume} {row.broker_symbol} at {row.requested_price}, "
+                          f"stop-loss {row.stop_loss}, take-profit {row.take_profit}. It fills only if the price reaches the "
+                          f"entry; AURUM cancels it by {row.order_expires_at.isoformat() if row.order_expires_at else 'the idea expiry'}.")
+                fill["position_id"] = None
+            else:
                 fill["position_open"] = True if result.position_id else None
                 fill["executed_volume"] = row.volume if target == ST.FILLED else None
-            reason = f"Broker confirmed: {result.code}." + ("" if pos else " Position not yet listed; reconciliation follows.")
+                reason = f"Broker confirmed: {result.code}. Position not yet listed; reconciliation follows."
         else:
             target = ST.CLOSED if action == "CLOSE" else ST.MODIFIED
             reason = f"Broker confirmed {action}: {result.code}."
@@ -866,7 +941,8 @@ class ExecutionService:
                      ST.ACCEPTED: "execution.order.accepted", ST.REJECTED: "execution.order.rejected",
                      ST.UNKNOWN: "execution.outcome.unknown", ST.MANUAL_REVIEW: "execution.reconciliation.required",
                      ST.MODIFIED: "execution.position.modified", ST.CLOSED: "execution.position.closed",
-                     ST.FAILED: "execution.order.rejected"}.get(target)
+                     ST.FAILED: "execution.order.rejected", ST.PLACED: "execution.order.placed",
+                     ST.CANCELLED: "execution.order.cancelled"}.get(target)
             if event:
                 self._emit(s, event, row, {"order_ticket": row.broker_order_id, "position_id": row.position_id,
                                            "fill_price": str(row.fill_price) if row.fill_price is not None else None,
@@ -894,6 +970,192 @@ class ExecutionService:
         except BrokerError:
             return None
         return None
+
+    # ---- resting limit orders ------------------------------------------------------------------------------------------------
+    def watch_order(self, rid: str, broker: BrokerAdapter, account: AccountInfo) -> str:
+        """One look at a resting limit order: settle it when it filled or the broker removed it, cancel it when it is no
+        longer wanted. Never places anything."""
+        with self.read() as s:
+            row = s.get(ExecutionRequest, rid)
+            if row is None or row.status not in ST.RESTING:
+                return row.status if row else "missing"
+            snap = {c.name: getattr(row, c.name) for c in ExecutionRequest.__table__.columns}
+        cid, oid = snap["client_id"], snap["broker_order_id"]
+        try:
+            mine = next((o for o in broker.orders() if (oid and o.order_id == oid) or o.client_id == cid), None)
+            pos = next((x for x in broker.positions() if x.client_id == cid), None)
+        except BrokerError as exc:
+            return f"{ST.PLACED} (broker: {str(exc)[:80]})"
+        if pos is not None:                                # the price reached the entry
+            if mine is not None:                           # partly filled: the rest is not left behind unattended
+                self._cancel_order(rid, mine.order_id, "The limit order filled in part; the unfilled rest is cancelled.",
+                                   broker, settle=False)
+            target = ST.PARTIALLY_FILLED if snap["volume"] and pos.volume < snap["volume"] else ST.FILLED
+            return self._settle(rid, target, f"Limit order filled: position {pos.position_id}, {pos.volume} lots at "
+                                f"{pos.open_price}.", None, attempt="done",
+                                fields={"position_id": pos.position_id, "executed_volume": pos.volume,
+                                        "fill_price": pos.open_price, "position_open": True, "order_missing_since": None})
+        if mine is None:
+            return self._order_gone(rid, snap, broker)
+        reason = self._cancel_reason(snap, broker, account)
+        if reason:
+            return self._cancel_order(rid, mine.order_id, reason, broker)
+        with self.write() as s:
+            r = s.get(ExecutionRequest, rid)
+            r.checks_run, r.order_missing_since, r.updated_at = r.checks_run + 1, None, self.now()
+        return ST.PLACED
+
+    def _order_gone(self, rid: str, snap: dict[str, Any], broker: BrokerAdapter) -> str:
+        """The order is no longer pending and no position carries its client id: filled and already closed, cancelled or
+        expired at the broker, or (if nothing explains it) a person must look."""
+        cid, now = snap["client_id"], self.now()
+        since = (utc(snap["submitted_at"]) or now) - timedelta(minutes=5)
+        try:
+            deal = next((d for d in broker.deals(since, now + timedelta(minutes=1))
+                         if d.client_id == cid and d.entry in ("IN", "INOUT")), None)
+            hist = None if deal else next((h for h in broker.history_orders(since, now + timedelta(minutes=1))
+                                           if h.client_id == cid or h.order_id == snap["broker_order_id"]), None)
+        except BrokerError as exc:
+            return f"{ST.PLACED} (broker: {str(exc)[:80]})"
+        if deal is not None:
+            target = ST.PARTIALLY_FILLED if snap["volume"] and deal.volume < snap["volume"] else ST.FILLED
+            return self._settle(rid, target, f"Limit order filled (deal {deal.deal_id} at {deal.price}); the position is "
+                                f"already closed.", None, attempt="done",
+                                fields={"position_id": deal.position_id, "executed_volume": deal.volume,
+                                        "fill_price": deal.price, "position_open": False})
+        if hist is not None and hist.state in ("CANCELED", "EXPIRED", "REJECTED"):
+            why = snap["cancel_reason"] or ("its expiry time passed" if hist.state == "EXPIRED" else
+                                            "it was cancelled outside AURUM" if hist.state == "CANCELED" else
+                                            "the broker rejected it")
+            return self._settle(rid, ST.CANCELLED, f"The limit order is {hist.state.lower()} at the broker ({why}). "
+                                f"Nothing was filled.", None, attempt="done")
+        review_after = timedelta(minutes=int(getattr(self.settings, "execution_unknown_review_minutes", 5)))
+        missing = utc(snap["order_missing_since"])
+        if missing is None:
+            with self.write() as s:
+                r = s.get(ExecutionRequest, rid)
+                r.order_missing_since = now
+            return ST.PLACED
+        if now - missing >= review_after:
+            return self._settle(rid, ST.MANUAL_REVIEW, f"The limit order {snap['broker_order_id']} is no longer pending, and "
+                                f"no position, deal or order history explains it after {review_after}. Check the account "
+                                f"and settle it (execution:resolve). Nothing will be sent again.", None, attempt="unknown")
+        return ST.PLACED
+
+    def _cancel_reason(self, snap: dict[str, Any], broker: BrokerAdapter, account: AccountInfo) -> str | None:
+        if snap["cancel_reason"]:
+            return snap["cancel_reason"]
+        blocked = self._blocked_by(ExecutionRequest(symbol=snap["symbol"], account_login=snap["account_login"]), account.login)
+        if blocked:
+            return "Stopped by " + "; ".join(blocked)
+        if self.mode != "demo":
+            return f"Execution mode is now {self.mode}; resting orders are cancelled outside demo mode."
+        exp = utc(snap["order_expires_at"])
+        if exp is not None and exp <= self.now():
+            return f"The limit order reached its expiry ({exp.isoformat()}) without filling."
+        auth = self.approvals.execution_authorisation(snap["execution_request_id"]) or {}
+        a = auth.get("approval") or {}
+        if a:
+            problem = self._idea_problem(a)
+            if problem:
+                return f"Cancelled because {problem}."
+            if a.get("status") not in ("EXECUTION_PENDING", "EXECUTION_SUBMITTED"):
+                return f"The approval is now {a.get('status')}."
+        tp = snap["take_profit"]
+        if tp is not None and snap["broker_symbol"]:
+            q = broker.quote(snap["broker_symbol"])
+            if q is not None:
+                buy = str(snap["action"]).upper() == "BUY"
+                if (buy and q.ask >= tp) or (not buy and q.bid <= tp):
+                    return (f"The price reached the take-profit ({tp}) before the entry filled; the setup has played "
+                            f"out without this trade.")
+        return None
+
+    def _cancel_order(self, rid: str, order_id: str, reason: str, broker: BrokerAdapter, settle: bool = True) -> str:
+        """Cancels a resting order. A cancel only ever reduces exposure, so one that fails or times out is tried again on
+        the next pass; the order itself is never sent again."""
+        now = self.now()
+        with self.write() as s:
+            row = s.get(ExecutionRequest, rid)
+            if row.status not in ST.RESTING:
+                return row.status
+            if not row.cancel_reason:
+                row.cancel_reason, row.cancel_requested_at = reason[:2000], now
+                row.cancel_requested_by = row.cancel_requested_by or SERVICE_NAME
+            cid, symbol = row.client_id, row.broker_symbol or row.symbol or ""
+        ins = TradeInstruction(action="CANCEL", symbol=symbol, client_id=cid, comment=COMMENT, magic=MAGIC, order_id=order_id)
+        try:
+            result = broker.send(ins)
+        except BrokerRefused as exc:                    # usually: it filled or vanished a moment ago; the next pass sees it
+            self._log(rid, f"Cancel refused by the broker ({exc.code or exc}); checking the order again next pass.",
+                      {"cancel": ins.public(), "refused": exc.body})
+            return ST.PLACED
+        except BrokerError as exc:                       # unreachable or no answer: try again next pass
+            self._log(rid, f"Cancel not confirmed ({type(exc).__name__}: {str(exc)[:200]}); it is tried again next pass.",
+                      {"cancel": ins.public()})
+            return ST.PLACED
+        if not settle:
+            self._log(rid, f"Cancelled the unfilled rest of order {order_id}: {reason}", {"cancel": ins.public()})
+            return ST.PLACED
+        return self._settle(rid, ST.CANCELLED, f"Limit order cancelled before it filled: {reason}", result.raw,
+                            attempt="done")
+
+    def _log(self, rid: str, reason: str, details: dict[str, Any] | None = None) -> None:
+        """A history line for a resting order whose state does not change (cancel attempts)."""
+        with self.write() as s:
+            row = s.get(ExecutionRequest, rid)
+            s.add(ExecutionTransition(execution_request_id=rid, from_status=row.status, to_status=row.status, actor=SERVICE_NAME,
+                                      reason=reason[:2000], details=jsonable(details), at=self.now()))
+            row.message, row.updated_at = reason[:2000], self.now()
+
+    def cancel_request(self, who: Any, rid: str, body: dict[str, Any]) -> dict[str, Any]:
+        """A person cancels one resting limit order (or a request not yet sent). Only ever reduces exposure."""
+        reason = str(body.get("reason") or "").strip()
+        if not reason:
+            raise ExecutionError(422, "REASON_REQUIRED", "Say why the order is being cancelled.")
+        with self.read() as s:
+            row = s.get(ExecutionRequest, rid)
+            if row is None:
+                raise ExecutionError(404, "NOT_FOUND", "Execution request not found.")
+            status, kind = row.status, row.kind
+        text_ = f"Cancelled by {who.username}: {reason}"
+        if status in ST.OPEN:
+            self._finish_unsent(rid, ST.REJECTED, f"{text_} Nothing was sent.", {})
+            return self.request_detail(rid)
+        if status not in ST.RESTING or kind != "trade":
+            raise ExecutionError(409, "NOT_CANCELLABLE", f"The request is {status}; only a resting limit order (or one not yet "
+                                                         f"sent) can be cancelled.")
+        with self.write() as s:
+            row = s.get(ExecutionRequest, rid)
+            if row.status in ST.RESTING:
+                row.cancel_reason, row.cancel_requested_at, row.cancel_requested_by = text_[:2000], self.now(), who.username
+        self.sweep_orders()
+        return self.request_detail(rid)
+
+    def sweep_orders(self) -> dict[str, str]:
+        """Looks at every resting order now (after a kill switch or a cancel), so a stop takes effect at once instead of
+        on the next worker pass. Best effort: anything not done here is done by the next pass."""
+        with self.read() as s:
+            ids = list(s.execute(select(ExecutionRequest.execution_request_id).where(
+                ExecutionRequest.status.in_(ST.RESTING))).scalars())
+        if not ids:
+            return {}
+        out: dict[str, str] = {}
+        broker = None
+        try:
+            broker = self.broker()
+            account = broker.connect()
+            for rid in ids:
+                out[rid] = self.watch_order(rid, broker, account)
+        except Exception as exc:  # noqa: BLE001 - the next worker pass tries again
+            log.warning("Resting order sweep failed", extra={"error": str(exc)[:200]})
+        finally:
+            if broker is not None:
+                try:
+                    broker.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        return out
 
     # ---- reconciliation of uncertain outcomes --------------------------------------------------------------------------------
     def reconcile_request(self, rid: str, broker: BrokerAdapter) -> str:
@@ -948,7 +1210,12 @@ class ExecutionService:
                         f"Reconciled: deal {d.deal_id} found by client id (position already closed)."
             for o in broker.orders():
                 if o.client_id == cid:
-                    return ST.ACCEPTED, {"broker_order_id": o.order_id}, f"Reconciled: pending order {o.order_id} found."
+                    return ST.PLACED, {"broker_order_id": o.order_id}, \
+                        f"Reconciled: limit order {o.order_id} found resting at the broker."
+            for h in broker.history_orders(sent_at - timedelta(minutes=5), self.now() + timedelta(minutes=1)):
+                if h.client_id == cid and h.state in ("CANCELED", "EXPIRED", "REJECTED"):
+                    return ST.CANCELLED, {"broker_order_id": h.order_id}, \
+                        f"Reconciled: the limit order {h.order_id} was placed and is now {h.state.lower()} at the broker."
             return None
         pos = next((p for p in broker.positions() if p.position_id == snap["position_id"]), None)
         if snap["order_type"] == "CLOSE":
@@ -1171,16 +1438,18 @@ class ExecutionService:
                     "allowed_logins": sorted(self.allowed_logins()),
                     "kill_switch_active": any(p.scope == "global" for p in active),
                     "active": [self._prot_view(p) for p in active], "recent": [self._prot_view(p) for p in recent],
-                    "policy": {"new_orders": "held while a global, account or symbol kill switch applies",
+                    "policy": {"entry_orders": "every new trade is a LIMIT order at the approved entry, with the stop-loss "
+                                               "and take-profit attached; never a market order",
+                               "new_orders": "held while a global, account or symbol kill switch applies",
+                               "pending_orders": "cancelled when a kill switch covers them, the trade idea expires, the "
+                                                 "take-profit is reached first, a person cancels them, or the mode leaves demo",
                                "modifications": "held while a kill switch applies",
-                               "closures": "allowed (they reduce risk); a kill switch never closes or changes a position",
-                               "pending_orders": "Module 09 does not place pending orders yet"},
-                    "limits": {"max_entry_deviation": getattr(self.settings, "execution_max_entry_deviation", None),
+                               "closures": "allowed (they reduce risk); a kill switch never closes or changes a position"},
+                    "limits": {"limit_max_hours": getattr(self.settings, "execution_limit_max_hours", None),
                                "max_spread_fraction": getattr(self.settings, "execution_max_spread_fraction", None),
                                "quote_max_age_seconds": getattr(self.settings, "execution_quote_max_age_seconds", None),
                                "max_wait_minutes": getattr(self.settings, "execution_max_wait_minutes", None),
                                "max_orders_per_day": getattr(self.settings, "execution_max_orders_per_day", None),
-                               "slippage_points": getattr(self.settings, "execution_slippage_points", None),
                                "unknown_review_minutes": getattr(self.settings, "execution_unknown_review_minutes", None)}}
 
     def statistics(self, since: datetime | None = None) -> dict[str, Any]:
