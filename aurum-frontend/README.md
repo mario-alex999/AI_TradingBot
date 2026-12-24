@@ -125,7 +125,7 @@ Pages never call Axios directly, so switching from demo data to the real API nee
 | `/` | Dashboard | Welcome, account summary (`--` until the backend responds), quote cards, session panel with timezone selector, data health, intelligence summary, recent alerts |
 | `/market` | Market Overview | Search, asset-class and status filters, sortable table; row → instrument detail |
 | `/market/:symbol` | Instrument detail | Quote header, chart, contract specification |
-| `/charts` | Charts & Analysis | Lightweight Charts candlesticks + volume, D1/H4/H1/M15/M5, SMA/EMA/Bollinger/VWAP overlays, RSI/MACD/ATR panes, fullscreen, reset, PNG export, backend-only structure overlays |
+| `/charts` | Charts & Analysis | Lightweight Charts candlesticks + volume, D1/H4/H1/M15/M5, SMA/EMA/Bollinger/VWAP overlays, RSI/MACD/ATR panes, fullscreen, reset, PNG export, backend-only structure overlays, and limit order setups (entry, stop-loss, take-profit of trades awaiting approval, approved, waiting at the broker or filled; signed in only; "Limit orders" checkbox) |
 | `/structure` | Market Structure | Per-timeframe bias summary and event matrix; clearly marked illustrative layout |
 | `/institutional` | Institutional Intelligence | Commercial / large-spec / non-reportable panels, percentile, OI, **Informed money analysis**; report vs publication dates |
 | `/cot` | COT Analysis | Overview, breakdown, 5 charts, 12M/2Y/3Y/4Y/custom range, interpretation panel (never generated from demo or missing data) |
@@ -241,7 +241,7 @@ There are 7 suites with 49 tests (`src/test`), run in jsdom. Lightweight Charts 
 
 - **Navigation:** login redirect, the validated login form, sidebar navigation with the active state, sidebar collapse, the mobile drawer, and role-hidden navigation plus the route guard.
 - **Dashboard and states:** "--" for account figures, demo labelling, the analysis-pending state, sessions, the loading skeleton, the disconnected backend, and live data tagged as backend data.
-- **Charts:** rendering from candle data, timeframe and instrument switching, indicators drawn only when enabled, and overlays disabled until the backend supplies them.
+- **Charts:** rendering from candle data, timeframe and instrument switching, indicators drawn only when enabled, overlays disabled until the backend supplies them, and limit order setups drawn as entry/SL/TP price lines (`tradeSetups.test.tsx`).
 - **Data Centre:** actions disabled in demo mode, disabled when the endpoint is missing, permission-gated, and a confirmed collection POST; log pagination and filters.
 - **Services:** error normalisation, demo/live switching, no fabricated account or signal data, no silent fallback, and tolerant `/health` parsing.
 - **Utilities:** indicator maths, DST-correct London and New York sessions, overlaps, FX market hours, formatting, position sizing and COT derivations.

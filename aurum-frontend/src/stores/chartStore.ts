@@ -15,12 +15,15 @@ interface ChartState {
   indicators: Record<IndicatorId, IndicatorConfig>;
   overlays: Partial<Record<OverlayKind, boolean>>;
   showVolume: boolean;
+  /** Draw limit order setups (entry, stop-loss, take-profit) on the chart. */
+  showSetups: boolean;
   setInstrument: (s: string) => void;
   setTimeframe: (t: Timeframe) => void;
   toggleIndicator: (id: IndicatorId) => void;
   setIndicatorPeriod: (id: IndicatorId, period: number) => void;
   toggleOverlay: (k: OverlayKind) => void;
   setShowVolume: (v: boolean) => void;
+  setShowSetups: (v: boolean) => void;
 }
 
 export const DEFAULT_INDICATORS: Record<IndicatorId, IndicatorConfig> = {
@@ -41,6 +44,7 @@ export const useChartStore = create<ChartState>()(
       indicators: DEFAULT_INDICATORS,
       overlays: {},
       showVolume: true,
+      showSetups: true,
       setInstrument: (instrument) => set({ instrument }),
       setTimeframe: (timeframe) => set({ timeframe }),
       toggleIndicator: (id) =>
@@ -49,6 +53,7 @@ export const useChartStore = create<ChartState>()(
         set((s) => ({ indicators: { ...s.indicators, [id]: { ...s.indicators[id], period } } })),
       toggleOverlay: (k) => set((s) => ({ overlays: { ...s.overlays, [k]: !s.overlays[k] } })),
       setShowVolume: (showVolume) => set({ showVolume }),
+      setShowSetups: (showSetups) => set({ showSetups }),
     }),
     { name: 'aurum.chart', storage: createJSONStorage(() => localStorage) },
   ),

@@ -11,6 +11,7 @@ import {
 } from 'lightweight-charts';
 import type { Candle, ChartOverlay } from '@/types/market';
 import { formatNumber } from '@/utils/format';
+import { setupTitle, type TradeSetup } from '@/utils/tradeSetups';
 import { baseChartOptions, CHART_COLORS } from './chartTheme';
 import type { LineSpec } from './indicatorSeries';
 
@@ -25,6 +26,8 @@ interface Props {
   digits: number;
   lines?: LineSpec[];
   overlays?: ChartOverlay[];
+  /** Limit order setups (entry, stop-loss, take-profit) from Module 07 / Module 09, drawn as price lines. */
+  setups?: TradeSetup[];
   showVolume?: boolean;
   watermark?: string;
   className?: string;
@@ -38,7 +41,7 @@ interface Legend {
 }
 
 export const CandlestickChart = forwardRef<CandlestickChartHandle, Props>(function CandlestickChart(
-  { candles, digits, lines = [], overlays = [], showVolume = true, watermark, className },
+  { candles, digits, lines = [], overlays = [], setups = [], showVolume = true, watermark, className },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -47,6 +50,7 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, Props>(functi
   const volumeRef = useRef<ISeriesApi<'Histogram'> | null>(null);
   const lineRefs = useRef<ISeriesApi<'Line'>[]>([]);
   const priceLineRefs = useRef<IPriceLine[]>([]);
+  const setupLineRefs = useRef<IPriceLine[]>([]);
   const [legend, setLegend] = useState<Legend | null>(null);
 
   // Create the chart once.
@@ -131,6 +135,30 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, Props>(functi
       return o.priceTo != null ? [mk(o.price, o.label), mk(o.priceTo, '')] : [mk(o.price, o.label)];
     });
   }, [overlays]);
+
+  // Limit order setups: the entry (limit price) as a solid gold line (dashed while awaiting approval), the stop-loss and
+  // take-profit as dotted lines.
+  useEffect(() => {
+    const cs = candleRef.current;
+    if (!cs) return;
+    setupLineRefs.current.forEach((l) => cs.removePriceLine(l));
+    setupLineRefs.current = setups.flatMap((s) => {
+      const entry = cs.createPriceLine({
+        price: s.entry,
+        color: CHART_COLORS.gold,
+        lineWidth: 2,
+        lineStyle: s.stage === 'awaiting' ? LineStyle.Dashed : LineStyle.Solid,
+        axisLabelVisible: true,
+        title: setupTitle(s),
+      });
+      const stop = cs.createPriceLine({ price: s.stopLoss, color: CHART_COLORS.down, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: 'SL' });
+      const target =
+        s.takeProfit == null
+          ? []
+          : [cs.createPriceLine({ price: s.takeProfit, color: CHART_COLORS.up, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: 'TP' })];
+      return [entry, stop, ...target];
+    });
+  }, [setups]);
 
   useImperativeHandle(
     ref,
