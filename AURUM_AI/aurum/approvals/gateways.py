@@ -18,6 +18,9 @@ from typing import Any, Callable, Protocol
 log = logging.getLogger(__name__)
 
 
+SCREENING_KEY_PREFIX = "wf08-03:"        # idempotency keys of WF08-03's screening assessments (Module 08)
+
+
 class GatewayUnavailable(RuntimeError):
     """A module Module 07 depends on cannot answer. Callers fail safe: no approval or handoff proceeds."""
 
@@ -27,6 +30,7 @@ class RiskGateway(Protocol):
     def assess(self, proposal: dict[str, Any], actor: str, correlation_id: str, idempotency_key: str) -> dict[str, Any]: ...
     def validate(self, assessment_id: str) -> dict[str, Any]: ...
     def cancel(self, assessment_id: str, actor: str, reason: str, correlation_id: str | None) -> None: ...
+    def release_screenings(self, idea_id: str, actor: str, reason: str, correlation_id: str | None) -> list[str]: ...
     def normalised_entry(self, candidate_uid: str) -> Decimal | None: ...
     def quote_time(self, symbol: str, now: datetime) -> datetime | None: ...
     def symbols(self) -> dict[str, str]: ...
@@ -62,6 +66,11 @@ class InProcessRiskGateway:
         except RiskError as exc:          # already consumed/cancelled/expired: nothing reserved any more
             if exc.code not in ("STATE_FINAL", "NOT_FOUND"):
                 raise
+
+    def release_screenings(self, idea_id: str, actor: str, reason: str, correlation_id: str | None) -> list[str]:
+        """Cancels this idea's live WF08-03 screening assessments (keys ``wf08-03:...``); returns their ids."""
+        return self._call(lambda: self._svc().release_idea_assessments(idea_id, SCREENING_KEY_PREFIX, actor, reason,
+                                                                       correlation_id))
 
     def normalised_entry(self, candidate_uid: str) -> Decimal | None:
         try:

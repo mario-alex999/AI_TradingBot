@@ -24,11 +24,11 @@ Tests use SQLite templates, so they need no database server, network, MT5 or rea
 | `test_management_worker_failures.py` | 19 | Management actions and validation, emergency phrase, stop widening, worker ticks, outbox retry and dead letter, email and Telegram retries, `NOTIFY_TELEGRAM_ENABLED` turning Telegram on with one message per alert, `not_configured`, Module 06 outage at handoff |
 | `test_api_security.py` | 14 | Sign-in required, wrong password and lockout, httpOnly cookie and CSRF, idle timeout, logout, observer cannot decide, service token cannot approve even with the scope, structured BLOCK error, camelCase read-only detail, Module 09 contract endpoints and inbound events, management and dashboard endpoints, notifications merge, decision rate limit (429), SSE stream delivers camelCase outbox events |
 | `test_e2e_scenarios.py` | 10 | The 10 end-to-end scenarios of the specification (S1–S10) |
-| `test_integration_module06.py` | 4 | **Real Module 06 `RiskService`**: PASS flow, lock blocks approval, revalidation frees the reservation, BLOCK on a bad stop |
+| `test_integration_module06.py` | 8 | **Real Module 06 `RiskService`**: PASS flow, lock blocks approval, revalidation frees the reservation, BLOCK on a bad stop, WF08-03 screenings released before Module 07's own assessments (with and without `supersedes`, and at a later revalidation), a live assessment that is not a screening still blocks (R047) |
 | `test_migration.py` | 3 | The SQL matches the models. Trigger pairs match `states.py`. Additive only. **PostgreSQL** state-machine and append-only enforcement (needs `AURUM_TEST_DATABASE_URL`) |
 | `test_n8n_workflows.py` | 3 | Shipped n8n workflows are inactive, read-only and free of secrets |
 | `test_smoke.py` | 1 | Import and wiring |
-| **Total** | **340** | |
+| **Total** | **344** | |
 
 Concurrency is tested with real threads racing on the same request against one database:
 - two people approving at once (`test_s5_…`): exactly one decision, and one `trade.approved_for_execution` event;

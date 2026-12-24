@@ -46,6 +46,9 @@ risk.assessment.completed / risk.assessment.requires_review (Module 06, for a WF
   only one live assessment per trade idea (R047), so WF08-04 hands the WF08-03 assessment it started from to Module 07
   (`ingest_candidate(..., supersedes=...)`), which releases it just **before** its own check. Releasing it afterwards,
   as the first version did, made R047 block every request as a duplicate of its own screening (fixed 17 Nov 2026).
+  Module 07 also releases any live WF08-03 screening of the idea before every assessment it makes (intake, revalidation,
+  hand-off), so a request opened without `supersedes` (the worker's own Module 05 sync) or a screening made later is
+  not counted as a second trade either (fixed 24 Dec 2026). Only `wf08-03:` screenings are released.
   The risk is reserved once. Module 07's check emits another risk event, which starts one more WF08-04 run that finds
   nothing to do.
 * **One run per WF08-03 run.** With `approval_notifications.coalesce` (default on) the risk events of one WF08-03 run
@@ -98,7 +101,8 @@ notify opens exactly one request, releases WF08-03's assessment before Module 07
 notification; dry run, the off switch and a Module 07
 refusal; installation with both subscriptions and one execution per WF08-03 run; the HTTP routes and who may notify;
 and the queries on an empty database. `tests/approvals/test_integration_module06.py` checks the release against the
-real Module 06: with it the request is PASS/REVIEW; without it R047 blocks the request.
+real Module 06: with it the request is PASS/REVIEW, also without `supersedes` and at a later revalidation; a live
+assessment of the idea that is not a screening still makes R047 block the request.
 
 The workflow file `n8n/workflows/aurum_wf08_04_approval_notification.json` is checked by
 `tests/orchestration/test_workflow_files.py`.

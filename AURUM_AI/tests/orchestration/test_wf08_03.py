@@ -49,9 +49,14 @@ class FakeRisk:
 class Processor(OpportunityProcessor):
     """Reads 'already assessed' from the fake instead of Module 06's table."""
 
+    requests: dict[str, str] | None = None
+
     def _assessed(self, keys):
         return {k: {"assessment_id": v["assessment_id"], "decision": v["decision"]}
                 for k, v in self.risk.stored.items() if k in keys}
+
+    def _requests(self, idea_ids):
+        return {i: st for i, st in (self.requests or {}).items() if i in idea_ids}
 
 
 def idea(h, symbol="EURUSD", status="new", expires_in=timedelta(hours=4), entry=1.10) -> str:
@@ -142,6 +147,20 @@ def test_a_repriced_idea_gets_a_new_assessment_key(h):
     assert assessment_key({**a, "stop_loss": 1.08}) != assessment_key(a)
 
 
+def test_an_idea_module_07_already_has_is_not_screened_again(world):
+    """Live bug (22 Dec 2026): Module 05 re-checked an idea whose approval request was open, WF08-03 screened it again, and
+    R047 then counted that screening as a second trade and blocked the request's revalidation. Once Module 07 has a
+    request, it asks Module 06 itself, so WF08-03 leaves the idea alone, re-priced or not."""
+    h, risk, proc = world
+    uid, other = idea(h), idea(h, symbol="GBPUSD")
+    proc.requests = {uid: "UNDER_REVIEW"}
+    assert [i["idea_id"] for i in proc.pending()["items"]] == [other]
+    st = proc.idea_status(uid)
+    assert st["ok"] is False and st["approval_status"] == "UNDER_REVIEW" and "Module 07 already has" in st["reasons"][0]
+    out = proc.assess(uid)
+    assert out["status"] == "skipped" and "re-checks the risk itself" in out["reason"] and risk.calls == []
+
+
 # ---- installation and coalescing ----------------------------------------------------------------------------------------------
 def test_install_and_one_execution_per_analysis_run(h):
     h.n8n.workflows["n8nWF0803"] = {"id": "n8nWF0803", "active": True, "webhook_paths": [to.WEBHOOK_PATH]}
@@ -186,7 +205,7 @@ def test_api_routes_and_who_may_request_an_assessment(h, monkeypatch):
 def test_real_module_06_wiring_on_an_empty_database(h):
     """No stand-ins: the real Module 06 service and its assessment table."""
     proc = OpportunityProcessor(h.svc)
-    assert proc._assessed(["wf08-03:none:0"]) == {}
+    assert proc._assessed(["wf08-03:none:0"]) == {} and proc._requests(["none"]) == {}
     pre = proc.preflight()
     assert pre["checks"]["module_05_schema"] is True and pre["checks"]["database"] == "ok", pre
     uid = idea(h)

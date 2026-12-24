@@ -296,6 +296,7 @@ class ApprovalService:
     def _assess(self, idea: TradeIdea, v: TradeIdeaVersion, purpose: str, correlation_id: str,
                 account_login: str | None = None) -> dict[str, Any] | None:
         key = f"m07:{idea.idea_id}:v{v.version}:{purpose}:{uuid.uuid4().hex[:12]}"
+        self._release_screenings(idea, purpose, correlation_id)
         try:
             return self.risk.assess(self._proposal(idea, v, account_login), "module_07", correlation_id, key)
         except GatewayUnavailable as exc:
@@ -305,6 +306,22 @@ class ApprovalService:
             log.warning("Module 06 rejected the proposal", extra={"idea": idea.idea_id, "error": str(exc)[:200]})
             return {"decision": "ERROR", "errors": [{"rule_id": "M07", "message": f"Module 06 could not assess: {exc}"[:500]}],
                     "timestamp": self.now()}
+
+    def _release_screenings(self, idea: TradeIdea, purpose: str, correlation_id: str) -> None:
+        """Frees R047 for Module 07's own assessment. WF08-03 screens Module 05 ideas to decide whether a person is asked; a
+        screening made after the request opened (Module 05 re-priced or re-checked the idea) is never taken forward, yet
+        while it is live Module 06 counts it as a second trade and blocks the request's revalidation or hand-off. Only
+        screening assessments are released; one held by another request still blocks. A failure is logged, not fatal."""
+        release = getattr(self.risk, "release_screenings", None)
+        if release is None:
+            return
+        try:
+            released = release(idea.idea_id, "module_07", f"Superseded by the Module 07 {purpose} assessment.", correlation_id)
+        except Exception as exc:  # noqa: BLE001 - Module 06 then decides with the screening still live
+            log.warning("Could not release screening assessments", extra={"idea": idea.idea_id, "error": str(exc)[:200]})
+            return
+        if released:
+            log.info("Released screening assessments", extra={"idea": idea.idea_id, "purpose": purpose, "assessments": released})
 
     def _version_dict(self, idea: TradeIdea, v: TradeIdeaVersion) -> dict[str, Any]:
         return {"idea_id": idea.idea_id, "version": v.version, "symbol": idea.symbol, "market": idea.market,
