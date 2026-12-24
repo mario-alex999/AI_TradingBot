@@ -53,8 +53,9 @@ class RunSummary:
 
 class MarketDataService:
     def __init__(self, settings: Settings, gateway: MT5Gateway, repo: Repository,
-                 validator: ValidationService | None = None, snapshots: bool = True):
+                 validator: ValidationService | None = None, snapshots: bool = True, run_prefix: str = ""):
         self.settings = settings
+        self.run_prefix = run_prefix        # marks rows written by the cloud feed ("feed-"), so the PC's rows stay apart
         self.snapshots = snapshots          # False on hosts with a read-only disk (the hosted API's cloud feed)
         self.gateway = gateway
         self.repo = repo
@@ -64,7 +65,8 @@ class MarketDataService:
     def run(self, instruments: list[InstrumentConfig], timeframes: list[str], full: bool = False,
             now_utc: datetime | None = None) -> RunSummary:
         now_utc = now_utc or datetime.now(timezone.utc)
-        summary = RunSummary(run_id=str(uuid.uuid4()), started_at=now_utc)
+        run_id = f"{self.run_prefix}{uuid.uuid4().hex}"[:36] if self.run_prefix else str(uuid.uuid4())
+        summary = RunSummary(run_id=run_id, started_at=now_utc)
         log.info("Collection run started", extra={"run_id": summary.run_id, "symbols": [i.symbol for i in instruments],
                                                   "timeframes": timeframes})
         specs = collect_specs(self.gateway, instruments)

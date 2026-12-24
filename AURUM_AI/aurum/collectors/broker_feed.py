@@ -16,6 +16,15 @@ when MARKET_DATA_BACKEND=metaapi, METAAPI_TOKEN and METAAPI_ACCOUNT_ID are set a
    the hosted API) always finishes; the rest are collected on the next ticks. The first download of
    HISTORICAL_CANDLE_COUNT candles is therefore spread over a few ticks.
 
+Standby (METAAPI_FEED_STANDBY_SECONDS, default 180): while the Windows PC collector is running, the feed stays out of
+its way. When the PC stored a price within that many seconds, the pass skips prices and the account mirror (the PC
+already writes both) and connects to MetaApi only if some instrument's candles are overdue (the PC's candle loop
+stopped while its price stream still runs). Once the PC goes quiet, the next pass does everything. When the PC comes
+back, the feed stands by again at its next pass. Both may write for one pass at the handover; that is safe: prices are
+keyed by instrument and time (a second copy is ignored), candles are upserted per slot, and both read the same broker
+account, so the values are the same. The feed's own rows carry a ``feed-`` run id, so it never mistakes them for the
+PC's. 0 turns standby off (the feed always runs).
+
 It reads only. It cannot place, change or close a trade: the MetaApi gateway sends GET requests on an allowlist of read
 paths and nothing else.
 """
@@ -32,7 +41,7 @@ from sqlalchemy.engine import Engine
 
 from aurum.config import Settings
 from aurum.database.connection import session_scope
-from aurum.database.models import DataCollectionLog, MarketCandle
+from aurum.database.models import DataCollectionLog, MarketCandle, MarketTick
 from aurum.database.repository import Repository
 
 log = logging.getLogger(__name__)
@@ -73,6 +82,19 @@ class BrokerFeed:
                 MarketCandle.instrument_id == iid, MarketCandle.timeframe == "M5", MarketCandle.source == "mt5",
                 MarketCandle.is_complete.is_(True))).scalar())
 
+    FEED_PREFIX = "feed-"
+
+    def _pc_price_age(self, now: datetime) -> float | None:
+        """Seconds since the PC collector (any writer but this feed) last stored a broker price, if it did so within
+        the standby window; None when it did not."""
+        window = self.settings.metaapi_feed_standby_seconds
+        with session_scope(self.engine) as s:
+            last = _utc(s.execute(select(func.max(MarketTick.ingested_at)).where(
+                MarketTick.ingested_at >= now - timedelta(seconds=window), MarketTick.source == "mt5",
+                MarketTick.collection_run_id.is_not(None),
+                MarketTick.collection_run_id.not_like(f"{self.FEED_PREFIX}%"))).scalar())
+        return None if last is None else max(0.0, (now - last).total_seconds())
+
     def _last_failed(self, symbols: list[str]) -> set[str]:
         """Symbols whose most recent candle collection log is a failure."""
         if not symbols:
@@ -106,6 +128,14 @@ class BrokerFeed:
         budget = self.settings.metaapi_feed_budget_seconds
         instruments = self._instruments()
         out: dict[str, Any] = {"outcome": "updated"}
+        pc_age = self._pc_price_age(now) if self.settings.metaapi_feed_standby_seconds > 0 else None
+        due = self._candles_due(instruments, now, force_candles)
+        if pc_age is not None:
+            # The PC is sending prices and mirroring the account: leave both to it, and fill in candles only if its
+            # candle loop fell behind.
+            out["standby"] = {"pcLastPriceSecondsAgo": round(pc_age)}
+            if not due:
+                return {"outcome": "standby", "reason": "The PC collector is running.", **out["standby"]}
         try:
             with self.gateway_factory(self.settings) as gw:
                 if hasattr(gw, "api") and self.timer is time.monotonic:
@@ -113,9 +143,9 @@ class BrokerFeed:
                 if hasattr(gw, "candle_timeout"):
                     gw.candle_timeout = self.settings.metaapi_candle_timeout_seconds
                     gw.candle_retries = self.settings.metaapi_candle_retries
-                run_id = f"feed-{uuid.uuid4().hex[:31]}"
+                run_id = f"{self.FEED_PREFIX}{uuid.uuid4().hex[:31]}"
                 ticks = 0
-                for inst in instruments:
+                for inst in instruments if pc_age is None else ():
                     try:
                         tick = collect_tick(gw, inst)
                     except MT5Error as exc:
@@ -127,19 +157,20 @@ class BrokerFeed:
                         self.repo.upsert_tick(iid, tick, run_id)
                         ticks += 1
                 out["ticks"] = ticks
-                try:
-                    out["account"] = AccountRecorder(self.engine).sync(
-                        gw, lookback_days=self.settings.metaapi_account_lookback_days, now=now)
-                except (MT5Error, ValueError) as exc:
-                    out["account"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
-                due = self._candles_due(instruments, now, force_candles)
+                if pc_age is None:
+                    try:
+                        out["account"] = AccountRecorder(self.engine).sync(
+                            gw, lookback_days=self.settings.metaapi_account_lookback_days, now=now)
+                    except (MT5Error, ValueError) as exc:
+                        out["account"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
                 if due:
                     from aurum.services.market_data_service import MarketDataService
                     cc = gw.verify_clock(instruments, now_utc=now)
                     if not cc.ok:
                         out["candles"] = {"status": "skipped", "reason": cc.message}
                     else:
-                        service = MarketDataService(self.settings, gw, self.repo, snapshots=False)
+                        service = MarketDataService(self.settings, gw, self.repo, snapshots=False,
+                                                    run_prefix=self.FEED_PREFIX)
                         done: dict[str, Any] = {}
                         for inst in due:
                             if self.timer() - started >= budget:

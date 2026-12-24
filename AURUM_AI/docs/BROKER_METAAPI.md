@@ -80,6 +80,17 @@ the gateway from `MARKET_DATA_BACKEND`.
   `METAAPI_FEED_DEADLINE_SECONDS`. Instruments it skips are collected on the next ticks, which also spreads the first
   download of `HISTORICAL_CANDLE_COUNT` candles over a few ticks. A non-DEMO account stops the pass before anything is
   stored.
+* **Standby while the PC runs** (`METAAPI_FEED_STANDBY_SECONDS`, default 180): the cloud feed is the stand-in for the
+  Windows PC collector, so it stays out of the way while the PC works. If the PC (`stream-ticks` or `collect`) stored a
+  price within that many seconds, the pass stores no prices and no account mirror, because the PC already writes both.
+  It still contacts MetaApi when an instrument's candles are overdue (its newest complete M5 candle is 10 minutes old
+  or more), which covers the PC's candle loop stopping while its price stream keeps going. Otherwise the pass ends at
+  once with `outcome: standby` and makes no MetaApi request, so the worker tick stays short. Once the PC has stored no
+  price for that long, the next pass does everything; when the PC comes back, the pass after that stands by again.
+  The feed tells its own rows apart by their `feed-` run id. Both may write during one pass at the handover, which is
+  safe: a price is keyed by instrument and time, so a second copy is ignored; a candle is upserted into its slot; and
+  both read the same Exness demo account, so the values match. `0` turns standby off, and the feed then runs on every
+  tick as before. On weekends the PC stores no new prices, so the feed takes over then; it stores nothing new either.
 * **Live quotes on the dashboard** (`aurum/api/live_quotes.py`): the worker stores prices only once per tick, so
   stored quotes alone would move every couple of minutes. With this backend, `GET /api/v1/market/quotes` and the quote
   stream `/api/v1/market/stream/quotes` also read MetaApi's current price, at most once every
@@ -110,6 +121,7 @@ the gateway from `MARKET_DATA_BACKEND`.
 | `METAAPI_TIMEOUT_SECONDS` | 20 | Per request |
 | `METAAPI_REQUIRE_INVESTOR` | false | Refuse to connect unless MetaApi confirms the investor (read-only) password |
 | `METAAPI_CLOUD_FEED` | true | Hosted API: run the `broker_feed` worker step |
+| `METAAPI_FEED_STANDBY_SECONDS` | 180 | Hosted API: while the PC collector stored a price within this many seconds, the feed stores no prices or account mirror and fetches only overdue candles; `0` = always run |
 | `METAAPI_ACCOUNT_LOOKBACK_DAYS` | 30 | Deal history window read on each pass |
 | `METAAPI_FEED_BUDGET_SECONDS` | 25 | Hosted API: no new instrument's candles are started after this many seconds of a pass |
 | `METAAPI_FEED_DEADLINE_SECONDS` | 40 | Hosted API: no MetaApi request is sent after this many seconds, so the 60 s tick (with the worker's other steps) finishes |
