@@ -48,6 +48,7 @@ MANAGEMENT_ACTIONS = ("MOVE_STOP_LOSS", "MOVE_TAKE_PROFIT", "BREAKEVEN", "TRAILI
 MODIFICATION_KINDS = ("change_entry", "change_stop_loss", "change_take_profit", "change_position_size", "change_direction",
                       "request_additional_analysis", "request_additional_risk_assessment", "request_updated_market_information")
 HANDOFF_GRACE = timedelta(minutes=2)
+LIVE_QUOTE_FUTURE_TOLERANCE = timedelta(minutes=2)  # a live price further ahead than this is a clock problem
 
 
 class ApprovalError(Exception):
@@ -88,13 +89,17 @@ def _s(v: Any) -> str | None:
 class ApprovalService:
     def __init__(self, engine: Any, settings: Any, risk: RiskGateway, ideas: IdeaSource | None = None,
                  evidence: EvidenceSource | None = None, positions: PositionSource | None = None,
-                 clock: Callable[[], datetime] | None = None, seed_policy: Policy | None = None):
+                 clock: Callable[[], datetime] | None = None, seed_policy: Policy | None = None,
+                 live_quote: Callable[[str], datetime | None] | None = None):
         self.engine = engine
         self.settings = settings
         self.repo = ApprovalRepository(engine)
         self.risk, self.ideas, self.evidence_source, self.position_source = risk, ideas, evidence, positions
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self._seed = seed_policy
+        # Optional live broker price time (MetaApi current-price, read-only). Used only when the stored quote is too
+        # old, so a short pause in the price feed does not block an approval while the broker itself is quoting.
+        self.live_quote = live_quote
 
     def now(self) -> datetime:
         return self.clock()
@@ -543,7 +548,7 @@ class ApprovalService:
                 risk_check = self.risk.validate(req.risk_assessment_id)
             except GatewayUnavailable:
                 problems.append("Module 06 is unavailable, so the risk assessment cannot be confirmed. Try again shortly.")
-        quote_at = self._quote_time(req.symbol)
+        quote_at = self._quote_time(req.symbol, max_age_seconds=self.policy_obj().review.market_data_max_age_seconds)
         locks = self._locks(req.symbol, req.strategy)
         idea_ok, idea_reason = self._idea_still_valid(idea)
 
@@ -646,7 +651,8 @@ class ApprovalService:
         if quote_at is None:
             errs.append("No current quote is available for this instrument.")
         elif (now - quote_at).total_seconds() > rv.market_data_max_age_seconds:
-            errs.append(f"Market data is stale: the last quote is {int((now - quote_at).total_seconds())} s old "
+            src = " (stored or live from the broker)" if self.live_quote is not None else ""
+            errs.append(f"Market data is stale: the last quote{src} is {int((now - quote_at).total_seconds())} s old "
                         f"(limit {rv.market_data_max_age_seconds} s).")
         # 11: the person confirmed exactly the current parameters and maximum risk
         errs += self._confirmation_problems(req, body.get("confirmation") or {})
@@ -702,11 +708,33 @@ class ApprovalService:
             acknowledged_warnings=jsonable(body.get("acknowledged_warnings")), confirmation=jsonable(body.get("confirmation")),
             record_hash=stable_hash(record))
 
-    def _quote_time(self, symbol: str) -> datetime | None:
+    def _quote_time(self, symbol: str, now: datetime | None = None, max_age_seconds: float | None = None) -> datetime | None:
+        """Time of the newest quote for ``symbol``: the stored one (Module 06's view of Module 01) or, when that is
+        missing or older than ``max_age_seconds``, the live broker price if it is newer. The freshness limit itself is
+        applied by the caller and is never relaxed here; a live price only counts if its own time is recent."""
+        now = now or self.now()
         try:
-            return self.risk.quote_time(symbol, self.now())
+            stored = self.risk.quote_time(symbol, now)
         except GatewayUnavailable:
-            return None
+            stored = None
+        if self.live_quote is None:
+            return stored
+        if stored is not None and max_age_seconds is not None and (now - stored).total_seconds() <= max_age_seconds:
+            return stored
+        try:
+            live = self.live_quote(symbol)
+        except Exception as exc:  # noqa: BLE001 - the live price is a fallback; the stored quote still decides
+            log.warning("Live broker quote unavailable", extra={"symbol": symbol, "error": str(exc)[:200]})
+            live = None
+        if live is not None:
+            live = live.replace(tzinfo=timezone.utc) if live.tzinfo is None else live.astimezone(timezone.utc)
+            if live > now + LIVE_QUOTE_FUTURE_TOLERANCE:
+                live = None          # a price "from the future" is a clock problem, not proof of fresh data
+            elif live > now:
+                live = now
+        if live is not None and (stored is None or live > stored):
+            return live
+        return stored
 
     def _locks(self, symbol: str, strategy: str) -> list[dict[str, Any]] | None:
         try:
@@ -989,7 +1017,7 @@ class ApprovalService:
                         unavailable = True
                     else:
                         problems += self._handoff_risk_problems(req, fresh)
-                quote_at = self.risk.quote_time(req.symbol, now)
+                quote_at = self._quote_time(req.symbol, now, policy.review.market_data_max_age_seconds)
                 if quote_at is None or (now - quote_at).total_seconds() > policy.review.market_data_max_age_seconds:
                     problems.append("Market data is stale at handoff.")
                 account = self.risk.account_login(req.account_login) if req.account_login else self.risk.account_login()

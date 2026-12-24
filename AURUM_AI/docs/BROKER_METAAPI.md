@@ -87,6 +87,10 @@ the gateway from `MARKET_DATA_BACKEND`.
   checks every second, so the dashboard follows the broker within a few seconds. These live reads use the same GET
   `current-price` path, write nothing to the database, and fall back to the stored quotes if MetaApi does not answer
   (a failed connection is retried after 60 s). `METAAPI_LIVE_QUOTES=false` turns them off.
+* **Approval freshness check** (Module 07): when the stored quote is older than the approval policy's
+  `market_data_max_age_seconds` (120 s), the approval and handoff checks use the time of this live price instead if it
+  is newer. The 120 s limit is unchanged and applies to the live price too; a price more than 2 minutes in the future
+  is ignored. `METAAPI_LIVE_QUOTES=false` turns this off as well.
 * **Wrong-clock ticks:** a stored tick more than 2 minutes in the future (for example from a broker time zone leaking
   through) is never shown as the latest price and does not count for the feed status, so it cannot hide newer ticks.
 * **On a Mac:** the commands are the same as on Windows, for example `python -m aurum.cli collect --loop` and
@@ -111,7 +115,7 @@ the gateway from `MARKET_DATA_BACKEND`.
 | `METAAPI_FEED_DEADLINE_SECONDS` | 40 | Hosted API: no MetaApi request is sent after this many seconds, so the 60 s tick (with the worker's other steps) finishes |
 | `METAAPI_CANDLE_TIMEOUT_SECONDS` | 4 | Hosted API: the longest one try of a candle request may take (a normal answer takes well under 1 s) |
 | `METAAPI_CANDLE_RETRIES` | 2 | Hosted API: extra tries, each on a new connection, after a candle request times out; then the instrument's other timeframes wait for the next pass |
-| `METAAPI_LIVE_QUOTES` | true | Quotes and the quote stream read MetaApi's current price as well as the stored ticks |
+| `METAAPI_LIVE_QUOTES` | true | Quotes, the quote stream and the Module 07 market-data freshness check read MetaApi's current price as well as the stored ticks |
 | `METAAPI_LIVE_QUOTE_SECONDS` | 2 | At most one live price read per this many seconds, shared by every open dashboard |
 
 ## Cost and limits
