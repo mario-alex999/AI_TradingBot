@@ -53,7 +53,8 @@ the gateway from `MARKET_DATA_BACKEND`.
 | Bid / ask | `GET .../symbols/{symbol}/current-price` |
 | Candles (1,000 per request, paged back) | `GET mt-market-data-client-api-v1/.../historical-market-data/symbols/{symbol}/timeframes/{tf}/candles` |
 | Deal history | `GET .../history-deals/time/{from}/{to}` |
-| Pending orders (listed, never changed) | `GET .../orders` |
+| Order history (Module 09: did a limit order fill, expire or get cancelled) | `GET .../history-orders/time/{from}/{to}` |
+| Pending orders (listed; the read-only gateway never changes them) | `GET .../orders` |
 | Clock check | `GET .../server-time` |
 
 * **Times:** MetaApi documents its times as UTC, so this backend needs no broker time zone, and `MT5_SERVER_TIMEZONE`

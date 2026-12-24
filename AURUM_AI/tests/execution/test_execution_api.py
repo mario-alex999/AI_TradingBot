@@ -32,7 +32,8 @@ def test_there_is_no_endpoint_that_places_an_order(api):
     spec = {p: m for p, m in api.app.openapi()["paths"].items() if p.startswith("/api/v1/execution")}
     paths = set(spec)
     posts = {p for p, m in spec.items() if "post" in m}
-    assert posts == {"/api/v1/execution/requests/{rid}/resolve", "/api/v1/execution/discrepancies/{did}/resolve",
+    assert posts == {"/api/v1/execution/requests/{rid}/resolve", "/api/v1/execution/requests/{rid}/cancel",
+                     "/api/v1/execution/discrepancies/{did}/resolve",
                      "/api/v1/execution/protection/kill-switch", "/api/v1/execution/protection/kill-switch/{pid}/reset",
                      "/api/v1/execution/run"}
     assert not any(w in p for p in paths for w in ("submit", "order", "place", "execute"))
@@ -44,12 +45,27 @@ def test_overview_and_health_shape(api, x):
     x.svc.run_once()
     o = api.get("/api/v1/execution/overview").json()
     assert o["health"]["mode"] == "demo" and o["health"]["environment"] == "DEMO"
-    assert o["statistics"]["byStatus"]["FILLED"] == 1 and o["protection"]["active"] == []
+    assert o["statistics"]["byStatus"]["PLACED"] == 1 and o["protection"]["active"] == []
     assert o["account"]["account"].endswith("001") and o["account"]["account"] != "1001"   # the login is masked
     rows = api.get("/api/v1/execution/requests").json()["items"]
-    assert len(rows) == 1 and rows[0]["status"] == "FILLED"
+    assert len(rows) == 1 and rows[0]["status"] == "PLACED" and rows[0]["orderType"] == "BUY_LIMIT"
+    assert rows[0]["orderExpiresAt"]
     d = api.get(f"/api/v1/execution/requests/{rows[0]['executionRequestId']}").json()
-    assert [t["toStatus"] for t in d["transitions"]][-1] == "FILLED" and d["attempt"]["outcome"] == "done"
+    assert [t["toStatus"] for t in d["transitions"]][-1] == "PLACED" and d["attempt"]["outcome"] == "placed"
+    assert o["protection"]["policy"]["entryOrders"].startswith("every new trade is a LIMIT order")
+
+
+def test_trader_cancels_a_resting_limit_order(api, x):
+    aid = x.approved()
+    x.svc.run_once()
+    rid = x.only()["execution_request_id"]
+    olly = login(api, "olly")
+    assert api.post(f"/api/v1/execution/requests/{rid}/cancel", json={"reason": "x"}, headers=olly).status_code == 403
+    csrf = login(api, "tom")
+    assert api.post(f"/api/v1/execution/requests/{rid}/cancel", json={"reason": ""}, headers=csrf).status_code in (400, 422)
+    r = api.post(f"/api/v1/execution/requests/{rid}/cancel", json={"reason": "changed my mind"}, headers=csrf)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "CANCELLED" and x.broker.pending == [] and x.status07(aid) == "EXECUTION_FAILED"
 
 
 def test_observer_cannot_use_the_kill_switch(api):

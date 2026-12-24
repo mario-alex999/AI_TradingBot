@@ -1,4 +1,4 @@
-"""Module 09 tables (migration 0018_trade_execution.sql).
+"""Module 09 tables (migrations 0018_trade_execution.sql and 0019_execution_limit_orders.sql).
 
 Module 09 reuses what exists: Module 07 owns approvals, execution hand-offs (``execution_handoffs``), managed positions,
 notifications and the transactional outbox (``outbox_events``, bridged by Module 08). Module 09 adds only its own
@@ -64,6 +64,12 @@ class ExecutionRequest(Base):
     first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
     submitted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # limit orders (migration 0019): new trades rest at the broker at the approved entry until filled or cancelled
+    order_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime)            # AURUM cancels it at this time
+    cancel_reason: Mapped[str | None] = mapped_column(Text)                           # why the order is being cancelled
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    cancel_requested_by: Mapped[str | None] = mapped_column(String(64))
+    order_missing_since: Mapped[datetime | None] = mapped_column(UTCDateTime)         # not pending, not found anywhere
     reported_status: Mapped[str | None] = mapped_column(String(16))                   # last status reported to Module 07
     reported_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)

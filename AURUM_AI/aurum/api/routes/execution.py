@@ -1,7 +1,8 @@
 """Module 09 - trade execution API (DEMO accounts only). See docs/MODULE_09_EXECUTION.md.
 
-There is deliberately no endpoint that places an order. Orders come only from Module 07's execution hand-offs, processed
-by the worker step ``execution`` after every check. People can watch, stop and settle; nobody can submit through here.
+There is deliberately no endpoint that places an order. Orders (limit orders at the approved entry) come only from
+Module 07's execution hand-offs, processed by the worker step ``execution`` after every check. People can watch, stop,
+cancel a resting order and settle; nobody can submit through here.
 
 GET  /execution/health                         status for Module 08's registry (approvals:view)
 GET  /execution/overview                       health, protection, statistics and the live account in one call
@@ -9,6 +10,8 @@ GET  /execution/account                        live account, open positions and 
 GET  /execution/requests                       ?status=&symbol=&kind=&since=&until=&limit=&offset=
 GET  /execution/requests/{id}                  one request with its state history and broker attempt
 POST /execution/requests/{id}/resolve          settle an unknown outcome after checking the account (execution:resolve)
+POST /execution/requests/{id}/cancel           {reason} cancel a resting limit order or a request not yet sent
+                                               (execution:protect; only ever reduces exposure)
 GET  /execution/discrepancies                  ?includeResolved=
 POST /execution/discrepancies/{id}/resolve     (execution:resolve)
 GET  /execution/protection
@@ -91,6 +94,10 @@ def build_router(state: AppState, svc: Callable[[], ExecutionService]) -> APIRou
     @r.post("/requests/{rid}/resolve")
     def resolve(rid: str, response: Response, body: dict[str, Any] = Body(...), who: Principal = Resolve) -> Any:
         return run(response, lambda: svc().resolve(who, rid, snake(body)))
+
+    @r.post("/requests/{rid}/cancel")
+    def cancel(rid: str, response: Response, body: dict[str, Any] = Body(...), who: Principal = Protect) -> Any:
+        return run(response, lambda: svc().cancel_request(who, rid, snake(body)))
 
     @r.get("/discrepancies")
     def discrepancies(response: Response, who: Principal = View,

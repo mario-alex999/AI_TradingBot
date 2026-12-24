@@ -26,15 +26,25 @@ def outbox(x, prefix="execution."):
 
 
 # ---- happy paths ---------------------------------------------------------------------------------------------------------
-def test_demo_fill_end_to_end(x):
+def test_demo_limit_order_end_to_end(x):
     aid = x.approved()
     out = x.svc.run_once()
     row = x.only()
-    assert row["status"] == ST.FILLED, out
+    assert row["status"] == ST.PLACED, out                                  # resting at the approved entry
     assert len(x.broker.sent) == 1
     ins = x.broker.sent[0]
-    assert ins.action == "BUY" and ins.volume == Decimal("0.10") and ins.stop_loss == Decimal("1.09810")
-    assert ins.take_profit == Decimal("1.10510") and ins.magic == MAGIC and ins.client_id == client_id_for(row["execution_request_id"])
+    assert ins.action == "BUY_LIMIT" and ins.open_price == Decimal("1.10010") and ins.volume == Decimal("0.10")
+    assert ins.stop_loss == Decimal("1.09810") and ins.take_profit == Decimal("1.10510") and ins.magic == MAGIC
+    assert ins.client_id == client_id_for(row["execution_request_id"]) and ins.slippage_points is None
+    assert ins.expires_at is not None and row["order_expires_at"] and row["order_type"] == "BUY_LIMIT"
+    assert row["broker_order_id"] and row["position_id"] is None
+    assert x.status07(aid) == "EXECUTION_SUBMITTED"
+    x.svc.run_once()                                                        # price still away: it keeps resting
+    assert x.only()["status"] == ST.PLACED and len(x.broker.sent) == 1
+    x.reach_entry()
+    x.svc.run_once()
+    row = x.only()
+    assert row["status"] == ST.FILLED and Decimal(str(row["fill_price"])) == Decimal("1.10010")
     assert x.status07(aid) == "EXECUTED"
     assert row["position_id"] and Decimal(str(row["executed_volume"])) == Decimal("0.10")
     assert x.risk.consumed == [row["risk_assessment_id"]]                   # the assessment can never authorise again
@@ -42,14 +52,16 @@ def test_demo_fill_end_to_end(x):
         pos = s.get(ManagedPosition, row["position_id"])
         assert pos is not None and pos.source == "module09" and pos.approval_id == aid
     kinds = outbox(x)
-    assert "execution.request.received" in kinds and "execution.submitted" in kinds and "execution.order.filled" in kinds
+    assert "execution.request.received" in kinds and "execution.submitted" in kinds and "execution.order.placed" in kinds
+    assert "execution.order.filled" in kinds
     d = x.detail()
-    assert [t["to_status"] for t in d["transitions"]] == [ST.RECEIVED, ST.SUBMITTING, ST.FILLED]
-    assert d["attempt"]["outcome"] == "done" and d["checks"]["risk"]["ok"] and d["checks"]["authorisation"]["ok"]
+    assert [t["to_status"] for t in d["transitions"]] == [ST.RECEIVED, ST.SUBMITTING, ST.PLACED, ST.FILLED]
+    assert d["attempt"]["outcome"] == "placed" and d["checks"]["risk"]["ok"] and d["checks"]["authorisation"]["ok"]
+    assert d["checks"]["price"]["ok"] and "BUY LIMIT at 1.10010" in d["checks"]["price"]["detail"]
     # nothing is ever sent twice
     x.svc.run_once()
     x.svc.run_once()
-    assert len(x.broker.sent) == 1
+    assert x.actions() == ["BUY_LIMIT"]                                      # never a market order
 
 
 def test_dry_run_checks_everything_and_sends_nothing(x):
@@ -60,10 +72,11 @@ def test_dry_run_checks_everything_and_sends_nothing(x):
     assert row["status"] == ST.DRY_RUN_READY and row["mode"] == "dry_run"
     assert x.broker.sent == [] and x.risk.consumed == []
     assert x.status07(aid) == "EXECUTION_PENDING"                            # dry run reports nothing to Module 07
-    # switching to demo later sends it once, after checking again
+    assert "BUY_LIMIT" in str(x.detail()["transitions"][-1]["details"])     # what it would place
+    # switching to demo later places it once, after checking again
     x.make(execution_mode="demo")
     x.svc.run_once()
-    assert x.only()["status"] == ST.FILLED and len(x.broker.sent) == 1
+    assert x.only()["status"] == ST.PLACED and x.actions() == ["BUY_LIMIT"]
 
 
 def test_off_takes_nothing(x):
@@ -138,14 +151,49 @@ def test_assessment_consume_refused_means_nothing_sent(x):
 
 
 # ---- market and broker conditions ----------------------------------------------------------------------------------------
-def test_price_away_from_entry_waits_then_fills(x):
+def test_price_far_from_entry_rests_as_a_limit_order(x):
+    aid = x.approved()
+    x.broker.prices["EURUSD"] = (Decimal("1.10400"), Decimal("1.10410"))     # 40 pips above entry, stop is 20 pips
+    x.svc.run_once()
+    assert x.only()["status"] == ST.PLACED and x.actions() == ["BUY_LIMIT"]
+    x.advance(hours=1)                                                       # waiting for price is not a timeout
+    x.svc.run_once()
+    assert x.only()["status"] == ST.PLACED and x.status07(aid) == "EXECUTION_SUBMITTED"
+
+
+def test_price_through_the_entry_waits_and_never_sends_a_market_order(x):
     x.approved()
-    x.broker.prices["EURUSD"] = (Decimal("1.10200"), Decimal("1.10210"))     # 20 pips above entry, stop is 20 pips
+    x.broker.prices["EURUSD"] = (Decimal("1.09900"), Decimal("1.09910"))     # below the BUY entry: no BUY LIMIT can rest
     x.svc.run_once()
-    assert x.only()["status"] == ST.WAITING and "too far" in x.only()["message"]
-    x.broker.prices["EURUSD"] = (Decimal("1.10010"), Decimal("1.10020"))
+    row = x.only()
+    assert row["status"] == ST.WAITING and "through the approved entry" in row["message"] and x.broker.sent == []
+    x.advance(minutes=30)                                                    # longer than EXECUTION_MAX_WAIT_MINUTES
     x.svc.run_once()
-    assert x.only()["status"] == ST.FILLED
+    assert x.only()["status"] == ST.WAITING and x.broker.sent == []
+    x.broker.prices["EURUSD"] = (Decimal("1.10005"), Decimal("1.10015"))     # back, but within the stop level of the entry
+    x.svc.run_once()
+    assert x.only()["status"] == ST.WAITING and x.broker.sent == []
+    x.broker.prices["EURUSD"] = (Decimal("1.10050"), Decimal("1.10060"))     # back above: the limit order can rest
+    x.svc.run_once()
+    assert x.only()["status"] == ST.PLACED and x.actions() == ["BUY_LIMIT"]
+
+
+def test_sell_limit_rests_above_the_bid(x):
+    x.approved(symbol="EURUSD", direction="SELL", entry="1.10100", stop_loss="1.10300", take_profits=["1.09600"])
+    x.svc.run_once()
+    ins = x.broker.sent[0]
+    assert x.only()["status"] == ST.PLACED and ins.action == "SELL_LIMIT" and ins.open_price == Decimal("1.10100")
+    x.broker.prices["EURUSD"] = (Decimal("1.10100"), Decimal("1.10110"))
+    x.svc.run_once()
+    assert x.only()["status"] == ST.FILLED and Decimal(str(x.only()["fill_price"])) == Decimal("1.10100")
+
+
+def test_symbol_without_limit_orders_is_rejected(x):
+    spec = x.broker.specs["EURUSD"]
+    x.broker.specs["EURUSD"] = SymbolInfo(**{**spec.__dict__, "order_types": ("MARKET",)})
+    x.approved()
+    x.svc.run_once()
+    assert x.only()["status"] == ST.REJECTED and "limit orders" in x.only()["message"] and x.broker.sent == []
 
 
 def test_stop_already_passed_is_rejected(x):
@@ -193,15 +241,17 @@ def test_broker_refusal_is_final_and_reported(x, code):
     assert len(x.broker.sent) == 1                                           # never retried
 
 
-def test_partial_fill(x):
-    x.broker.partial_fraction = Decimal("0.5")
+def test_partial_fill_cancels_the_rest(x):
     aid = x.approved()
+    x.svc.run_once()
+    x.broker.fill_limits = False
+    x.broker.fill_order(x.only()["broker_order_id"], Decimal("0.05"))
     x.svc.run_once()
     row = x.only()
     assert row["status"] == ST.PARTIALLY_FILLED and Decimal(str(row["executed_volume"])) == Decimal("0.05")
-    assert x.status07(aid) == "EXECUTED"
+    assert x.status07(aid) == "EXECUTED" and x.broker.pending == []          # the unfilled rest was cancelled
     x.svc.run_once()
-    assert len(x.broker.sent) == 1                                           # the rest is not sent automatically
+    assert x.actions() == ["BUY_LIMIT", "CANCEL"]                            # the rest is never sent again
 
 
 def test_broker_down_before_sending_waits(x):
@@ -211,11 +261,11 @@ def test_broker_down_before_sending_waits(x):
     assert x.only()["status"] == ST.WAITING
     x.broker.down = False
     x.svc.run_once()
-    assert x.only()["status"] == ST.FILLED
+    assert x.only()["status"] == ST.PLACED
 
 
 # ---- uncertain outcomes --------------------------------------------------------------------------------------------------
-def test_timeout_after_fill_is_reconciled_without_a_second_order(x):
+def test_timeout_after_placing_is_reconciled_without_a_second_order(x):
     x.broker.ambiguous_after_fill = True
     aid = x.approved()
     x.svc.run_once()
@@ -223,8 +273,11 @@ def test_timeout_after_fill_is_reconciled_without_a_second_order(x):
     x.broker.ambiguous_after_fill = False
     x.svc.run_once()
     row = x.only()
-    assert row["status"] == ST.FILLED and row["position_id"]
-    assert len(x.broker.sent) == 1 and x.status07(aid) == "EXECUTED"
+    assert row["status"] == ST.PLACED and row["broker_order_id"]             # found resting by its client id
+    x.reach_entry()
+    x.svc.run_once()
+    assert x.only()["status"] == ST.FILLED and x.only()["position_id"]
+    assert x.actions() == ["BUY_LIMIT"] and x.status07(aid) == "EXECUTED"
     assert "execution.outcome.unknown" in outbox(x) and "execution.reconciliation.completed" in outbox(x)
 
 
@@ -278,7 +331,7 @@ def test_two_workers_send_once(x):
         t.start()
     for t in threads:
         t.join()
-    assert not errors and len(x.broker.sent) == 1 and x.only()["status"] == ST.FILLED
+    assert not errors and x.actions() == ["BUY_LIMIT"] and x.only()["status"] == ST.PLACED
 
 
 def test_daily_cap_holds_further_orders(x):
@@ -288,7 +341,7 @@ def test_daily_cap_holds_further_orders(x):
     x.approved(2, symbol="GBPUSD", entry="1.27012", stop_loss="1.26812", take_profits=["1.27512"])
     x.svc.run_once()
     statuses = sorted(r["status"] for r in x.svc.requests()["items"])
-    assert statuses == [ST.FILLED, ST.WAITING] and len(x.broker.sent) == 1
+    assert statuses == [ST.PLACED, ST.WAITING] and len(x.broker.sent) == 1
 
 
 # ---- protection ----------------------------------------------------------------------------------------------------------
@@ -303,7 +356,7 @@ def test_kill_switch_holds_new_orders_and_reset_releases(x):
         x.svc.reset_kill_switch(x.h.users["alice"], pid, {})
     x.svc.reset_kill_switch(x.h.users["alice"], pid, {"reason": "News passed"})
     x.svc.run_once()
-    assert x.only()["status"] == ST.FILLED
+    assert x.only()["status"] == ST.PLACED
     assert "execution.kill_switch.activated" in outbox(x) and "execution.kill_switch.reset" in outbox(x)
 
 
@@ -311,7 +364,7 @@ def test_symbol_kill_switch_only_holds_that_symbol(x):
     x.svc.set_kill_switch(x.h.users["alice"], {"scope": "symbol", "target": "gbpusd", "reason": "test"})
     x.approved()
     x.svc.run_once()
-    assert x.only()["status"] == ST.FILLED
+    assert x.only()["status"] == ST.PLACED
 
 
 # ---- position management -------------------------------------------------------------------------------------------------
@@ -361,8 +414,7 @@ def test_partial_close_rounds_down(x):
 # ---- reconciliation of positions -----------------------------------------------------------------------------------------
 def test_position_closed_at_broker_is_synced_and_recorded(x):
     x.approved()
-    x.svc.run_once()
-    row = x.only()
+    row = x.place_and_fill()
     pid = row["position_id"]
     del x.broker.open[pid]                                                   # stop-loss hit at the broker
     x.svc.run_once()
@@ -387,7 +439,7 @@ def test_unrecorded_aurum_position_is_escalated_not_closed(x):
 def test_mirror_positions_still_show_next_to_module09_positions(x):
     other = x.open_position(position_id="7777")
     x.approved()
-    x.svc.run_once()
+    x.place_and_fill()
     ids = {p["position_id"] for p in x.h.svc.positions()["positions"]}
     assert other.position_id in ids and x.only()["position_id"] in ids
 
@@ -410,3 +462,156 @@ def test_health_and_protection_views(x):
     x.make(execution_allowed_logins="")
     assert x.svc.health()["status"] == "degraded"
     assert x.svc.protection()["policy"]["closures"].startswith("allowed")
+
+
+# ---- resting limit orders ------------------------------------------------------------------------------------------------
+def _placed(x):
+    aid = x.approved()
+    x.svc.run_once()
+    assert x.only()["status"] == ST.PLACED
+    return aid
+
+
+def test_order_expiry_follows_the_idea_and_is_sent_to_the_broker(x):
+    _placed(x)
+    ins = x.broker.sent[0]
+    idea_expiry = x.h.clock() + __import__("datetime").timedelta(hours=2)    # the test idea is valid for 2 hours
+    assert abs((ins.expires_at - idea_expiry).total_seconds()) <= 1
+    assert x.only()["order_expires_at"].startswith(ins.expires_at.isoformat()[:16])
+
+
+def test_order_lifetime_is_capped(x):
+    x.make(execution_limit_max_hours=1)
+    _placed(x)
+    assert abs((x.broker.sent[0].expires_at - x.h.clock()).total_seconds() - 3600) <= 1
+
+
+def test_good_till_cancelled_when_the_symbol_has_no_specified_expiry(x):
+    spec = x.broker.specs["EURUSD"]
+    x.broker.specs["EURUSD"] = SymbolInfo(**{**spec.__dict__, "expiration_modes": ("GTC",)})
+    _placed(x)
+    assert x.broker.sent[0].expires_at is None and x.only()["order_expires_at"]   # AURUM still cancels it in time
+
+
+def test_idea_expiry_cancels_the_order(x):
+    aid = _placed(x)
+    x.advance(hours=2, minutes=1)
+    x.svc.run_once()
+    row = x.only()
+    assert row["status"] == ST.CANCELLED and x.broker.pending == [] and x.actions() == ["BUY_LIMIT", "CANCEL"]
+    assert "expir" in row["message"] and x.status07(aid) == "EXECUTION_FAILED"
+    with x.h.svc.repo.read() as s:
+        n = s.execute(select(Notification).where(Notification.title.like("Limit order cancelled%"))).scalars().all()
+        assert n and n[0].priority == "normal"                               # expected, not an alarm
+    assert "execution.order.cancelled" in outbox(x)
+    x.reach_entry()
+    x.svc.run_once()
+    assert x.only()["status"] == ST.CANCELLED and x.broker.open == {}        # nothing fills afterwards
+
+
+def test_kill_switch_cancels_resting_orders_at_once(x):
+    _placed(x)
+    x.svc.set_kill_switch(x.h.users["alice"], {"scope": "global", "reason": "Stop execution"})
+    row = x.only()                                                           # no worker pass needed
+    assert row["status"] == ST.CANCELLED and "kill switch" in row["message"] and x.broker.pending == []
+
+
+def test_symbol_kill_switch_cancels_only_that_symbol(x):
+    _placed(x)
+    x.svc.set_kill_switch(x.h.users["alice"], {"scope": "symbol", "target": "GBPUSD", "reason": "test"})
+    assert x.only()["status"] == ST.PLACED and len(x.broker.pending) == 1
+
+
+def test_take_profit_reached_first_cancels(x):
+    _placed(x)
+    x.broker.prices["EURUSD"] = (Decimal("1.10520"), Decimal("1.10530"))
+    x.svc.run_once()
+    assert x.only()["status"] == ST.CANCELLED and "take-profit" in x.only()["message"]
+
+
+def test_leaving_demo_mode_cancels_resting_orders(x):
+    _placed(x)
+    x.make(execution_mode="dry_run")
+    x.svc.run_once()
+    assert x.only()["status"] == ST.CANCELLED and x.broker.pending == []
+
+
+def test_switched_off_still_cancels_resting_orders(x):
+    _placed(x)
+    x.make(execution_mode="off")
+    x.svc.run_once()
+    assert x.only()["status"] == ST.CANCELLED and x.broker.pending == []
+
+
+def test_person_cancels_one_order(x):
+    aid = _placed(x)
+    rid = x.only()["execution_request_id"]
+    with pytest.raises(ExecutionError):
+        x.svc.cancel_request(x.h.users["tom"], rid, {})                     # a reason is required
+    d = x.svc.cancel_request(x.h.users["tom"], rid, {"reason": "Not convinced any more"})
+    assert d["status"] == ST.CANCELLED and d["cancel_requested_by"] == "tom" and x.status07(aid) == "EXECUTION_FAILED"
+    with pytest.raises(ExecutionError):
+        x.svc.cancel_request(x.h.users["tom"], rid, {"reason": "again"})    # already final
+
+
+def test_cancel_refused_because_it_just_filled_settles_as_filled(x):
+    _placed(x)
+    x.broker.refuse_cancel = ("TRADE_RETCODE_INVALID_ORDER", "Order not found (test)")
+    x.svc.cancel_request(x.h.users["tom"], x.only()["execution_request_id"], {"reason": "test"})
+    assert x.only()["status"] == ST.PLACED                                   # not confirmed: still watched
+    x.broker.refuse_cancel = None
+    x.reach_entry()                                                          # it filled meanwhile
+    x.svc.run_once()
+    assert x.only()["status"] == ST.FILLED and x.actions() == ["BUY_LIMIT", "CANCEL"]
+
+
+def test_cancel_without_an_answer_is_tried_again(x):
+    _placed(x)
+    x.broker.ambiguous_cancel = True
+    x.svc.cancel_request(x.h.users["tom"], x.only()["execution_request_id"], {"reason": "test"})
+    assert x.only()["status"] == ST.PLACED
+    x.broker.ambiguous_cancel = False
+    x.svc.run_once()
+    assert x.only()["status"] == ST.CANCELLED and x.actions() == ["BUY_LIMIT", "CANCEL", "CANCEL"]
+    assert "BUY_LIMIT" not in x.actions()[1:]                                # the order itself is never resent
+
+
+def test_order_expired_at_the_broker_is_recorded(x):
+    _placed(x)
+    x.broker.expire_order(x.only()["broker_order_id"])
+    x.svc.run_once()
+    assert x.only()["status"] == ST.CANCELLED and "expired at the broker" in x.only()["message"]
+
+
+def test_filled_and_closed_between_passes_is_recorded_as_filled(x):
+    _placed(x)
+    x.reach_entry()
+    x.broker.trigger()
+    x.broker.open.clear()                                                    # stop-loss hit before AURUM looked
+    x.svc.run_once()
+    row = x.only()
+    assert row["status"] == ST.FILLED and row["position_open"] is False
+
+
+def test_order_that_vanishes_goes_to_manual_review(x):
+    _placed(x)
+    x.broker.pending.clear()                                                 # gone, no trace anywhere
+    x.svc.run_once()
+    assert x.only()["status"] == ST.PLACED                                   # history may lag: look again
+    x.advance(minutes=6)
+    x.svc.run_once()
+    assert x.only()["status"] == ST.MANUAL_REVIEW and x.actions() == ["BUY_LIMIT"]
+    rid = x.only()["execution_request_id"]
+    x.svc.resolve(x.h.users["alice"], rid, {"outcome": "CANCELLED", "note": "Deleted by hand in MT5."})
+    assert x.only()["status"] == ST.CANCELLED
+
+
+def test_resting_order_state_machine():
+    for back in ST.OPEN + (ST.SUBMITTING,):
+        with pytest.raises(ST.IllegalTransition):
+            ST.check(ST.PLACED, back)
+    ST.check(ST.SUBMITTING, ST.PLACED)
+    ST.check(ST.UNKNOWN, ST.PLACED)
+    ST.check(ST.PLACED, ST.FILLED)
+    ST.check(ST.PLACED, ST.CANCELLED)
+    assert ST.MODULE07_STATUS[ST.PLACED] == "submitted" and ST.MODULE07_STATUS[ST.CANCELLED] == "cancelled"

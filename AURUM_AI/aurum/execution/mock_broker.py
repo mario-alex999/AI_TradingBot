@@ -4,6 +4,9 @@ Behaviour is set with plain attributes, so a test can simulate each broker situa
 fill, a refusal with any MT5 return code (invalid volume, no money, market closed, requote, ...), a connection that is
 down before sending, and a timeout *after* the order reached the broker (``ambiguous_after_fill=True``: the position
 exists but the call raises BrokerAmbiguous, which is the case reconciliation must handle without a second order).
+
+Limit orders rest in ``pending`` and fill at their price as soon as the scripted price reaches them (on the next read of
+orders, positions, deals or history). ``refuse_cancel`` / ``ambiguous_cancel`` script the cancel call.
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ from aurum.execution.broker import (
     AccountInfo,
     BrokerAmbiguous,
     BrokerDeal,
+    BrokerHistoryOrder,
     BrokerOrder,
     BrokerPosition,
     BrokerRefused,
@@ -58,7 +62,11 @@ class MockBroker:
                                  Decimal("0.01"), Decimal(100), 20, 10, "FULL", "SYMBOL_TRADE_EXECUTION_MARKET")}
         self.open: dict[str, BrokerPosition] = {}
         self.pending: list[BrokerOrder] = []
+        self.order_history: list[BrokerHistoryOrder] = []
         self.history: list[BrokerDeal] = []
+        self.refuse_cancel: tuple[str, str] | None = None
+        self.ambiguous_cancel = False
+        self.fill_limits = True                 # pending limit orders fill when the price reaches them
         self.sent: list[TradeInstruction] = []
 
     def _up(self) -> None:
@@ -90,15 +98,59 @@ class MockBroker:
 
     def positions(self) -> list[BrokerPosition]:
         self._up()
+        self.trigger()
         return list(self.open.values())
 
     def orders(self) -> list[BrokerOrder]:
         self._up()
+        self.trigger()
         return list(self.pending)
 
     def deals(self, since: datetime, until: datetime) -> list[BrokerDeal]:
         self._up()
+        self.trigger()
         return [d for d in self.history if since <= d.at <= until]
+
+    def history_orders(self, since: datetime, until: datetime) -> list[BrokerHistoryOrder]:
+        self._up()
+        self.trigger()
+        return [o for o in self.order_history if o.done_at is None or since <= o.done_at <= until]
+
+    def trigger(self) -> None:
+        """Fills every pending limit order the scripted price has reached, at the order's price."""
+        if not self.fill_limits:
+            return
+        for o in list(self.pending):
+            bid, ask = self.prices.get(o.symbol, (None, None))
+            if bid is None or o.open_price is None:
+                continue
+            buy = o.order_type.endswith("BUY_LIMIT")
+            if (buy and ask <= o.open_price) or (not buy and bid >= o.open_price):
+                self.fill_order(o.order_id)
+
+    def fill_order(self, order_id: str, volume: Decimal | None = None) -> BrokerPosition:
+        o = next(x for x in self.pending if x.order_id == order_id)
+        now = self.clock()
+        side = "BUY" if o.order_type.endswith("BUY_LIMIT") else "SELL"
+        vol = volume if volume is not None else o.volume
+        pid = str(next(_ids))
+        pos = BrokerPosition(pid, o.symbol, side, vol, o.open_price or Decimal(0), o.open_price, o.stop_loss, o.take_profit,
+                             Decimal(0), Decimal(0), Decimal(0), 909090, o.client_id, "AURUM", now)
+        self.open[pid] = pos
+        self.history.append(BrokerDeal(str(next(_ids)), o.order_id, pid, o.symbol, side, "IN", vol, o.open_price or Decimal(0),
+                                       o.client_id, now))
+        if vol >= o.volume:
+            self.pending.remove(o)
+            self.order_history.append(BrokerHistoryOrder(o.order_id, o.symbol, "FILLED", pid, o.client_id, now))
+        else:
+            self.pending[self.pending.index(o)] = BrokerOrder(**{**o.__dict__, "volume": o.volume - vol})
+        return pos
+
+    def expire_order(self, order_id: str, state: str = "EXPIRED") -> None:
+        """The broker removes the order by itself (its expiration time, or someone cancelled it in MT5)."""
+        o = next(x for x in self.pending if x.order_id == order_id)
+        self.pending.remove(o)
+        self.order_history.append(BrokerHistoryOrder(o.order_id, o.symbol, state, None, o.client_id, self.clock()))
 
     def add_position(self, **kw: Any) -> BrokerPosition:
         defaults: dict[str, Any] = {"position_id": str(next(_ids)), "symbol": "EURUSD", "side": "BUY", "volume": Decimal("0.10"),
@@ -121,6 +173,32 @@ class MockBroker:
             raise BrokerRefused(msg, code, None, {"stringCode": code, "message": msg})
         now = self.clock()
         oid = str(next(_ids))
+        if ins.action == "CANCEL":
+            if self.ambiguous_cancel:
+                raise BrokerAmbiguous("Mock timeout after sending the cancel (test).")
+            if self.refuse_cancel:
+                code, msg = self.refuse_cancel
+                raise BrokerRefused(msg, code, None, {"stringCode": code, "message": msg})
+            o = next((x for x in self.pending if x.order_id == ins.order_id), None)
+            if o is None:
+                raise BrokerRefused("Order not found", "TRADE_RETCODE_INVALID_ORDER")
+            self.pending.remove(o)
+            self.order_history.append(BrokerHistoryOrder(o.order_id, o.symbol, "CANCELED", None, o.client_id, now))
+            return TradeResult("done", "TRADE_RETCODE_DONE", "Request completed", o.order_id, None)
+        if ins.action in ("BUY_LIMIT", "SELL_LIMIT"):
+            bid, ask = self.prices[ins.symbol]
+            spec = self.specs[ins.symbol]
+            gap = spec.point * spec.stops_level
+            price = ins.open_price or Decimal(0)
+            if (ins.action == "BUY_LIMIT" and price > ask - gap) or (ins.action == "SELL_LIMIT" and price < bid + gap):
+                raise BrokerRefused("Invalid price", "TRADE_RETCODE_INVALID_PRICE", 10015,
+                                    {"stringCode": "TRADE_RETCODE_INVALID_PRICE", "message": "Invalid price"})
+            self.pending.append(BrokerOrder(oid, ins.symbol, f"ORDER_TYPE_{ins.action}", ins.volume or Decimal(0), price,
+                                            ins.stop_loss, ins.take_profit, ins.client_id))
+            result = TradeResult("placed", "TRADE_RETCODE_PLACED", "Order placed", oid, None)
+            if self.ambiguous_after_fill:
+                raise BrokerAmbiguous("Mock timeout after the broker placed the order (test).")
+            return result
         if ins.action in ("BUY", "SELL"):
             bid, ask = self.prices[ins.symbol]
             price = ask if ins.action == "BUY" else bid
