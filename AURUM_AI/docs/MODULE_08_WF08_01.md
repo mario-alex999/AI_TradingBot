@@ -109,6 +109,14 @@ The deployed demo runs without a resident Module 08 worker:
 * **Timer**: Supabase `pg_cron` job `aurum-worker-tick` calls that endpoint every 2 minutes (`*/2 * * * *`) through `pg_net`. Its token is
   read from the Supabase vault (`aurum_tick_token`) at run time. Overlapping passes are safe (claims, leases and unique
   schedule slots).
+* **Keep-warm call**: a second `pg_cron` job, `aurum-keep-connection-warm` (`1-59/2 * * * *`), sends
+  `GET /api/v1/health` on the odd minutes. Without it, about every second tick failed in `net._http_response` with
+  "Error in the HTTP2 framing layer" and never reached the API: `pg_net` reused an HTTP/2 connection that Vercel had
+  already closed during the 2-minute gap (two failures never came in a row). With a request every minute the connection
+  stays open, and every tick has succeeded since 2026-12-24 16:57 UTC. The tick schedule itself is unchanged, so passes
+  do not overlap any more than before. Create it with
+  `select cron.schedule('aurum-keep-connection-warm', '1-59/2 * * * *', $$ SELECT net.http_get(url := 'https://<api host>/api/v1/health', timeout_milliseconds := 20000); $$);`
+  and remove it with `select cron.unschedule('aurum-keep-connection-warm');`.
 * **Service tokens**: `n8n-wf08-01` (`orchestration:view`, `orchestration:callback`) for the workflow, and
   `supabase-cron-tick` (`orchestration:tick`) for the timer. Rotate with `python -m aurum.cli users token-revoke <name>`
   and `token-create`, then update the n8n settings node or the vault secret.
