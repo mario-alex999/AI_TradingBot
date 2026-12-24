@@ -7,6 +7,9 @@ import { ErrorState } from '@/components/common/ErrorState';
 import { EmptyState } from '@/components/common/EmptyState';
 import { Skeleton } from '@/components/common/Skeleton';
 import { useCandles, useInstruments, useOverlays } from '@/hooks/queries';
+import { useTradeSetups } from '@/hooks/useTradeSetups';
+import { formatNumber } from '@/utils/format';
+import { setupTitle } from '@/utils/tradeSetups';
 import { useChartStore } from '@/stores/chartStore';
 import { DEFAULT_INSTRUMENTS } from '@/config/instruments';
 import { demoProfile } from '@/mocks/market';
@@ -46,7 +49,8 @@ export function ChartWorkspace({ instrument, timeframe, onInstrument, onTimefram
   const instruments = useInstruments();
   const candles = useCandles(instrument, timeframe);
   const overlaysQ = useOverlays(instrument, timeframe);
-  const { indicators, overlays: overlayToggles, showVolume } = useChartStore();
+  const { indicators, overlays: overlayToggles, showVolume, showSetups, setShowSetups } = useChartStore();
+  const { setups } = useTradeSetups(instrument);
 
   const data = useMemo(() => candles.data?.data ?? [], [candles.data]);
   const lines = useMemo(() => priceOverlays(data, indicators), [data, indicators]);
@@ -103,6 +107,21 @@ export function ChartWorkspace({ instrument, timeframe, onInstrument, onTimefram
           </span>
           <DataSourceBadge source={candles.data?.source} fetchedAt={candles.data?.fetchedAt} />
         </div>
+        {setups.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 px-3 pb-1.5 text-2xs" data-testid="trade-setups">
+            <label className="flex items-center gap-1.5 text-neutral">
+              <input type="checkbox" className="accent-gold" checked={showSetups} onChange={(e) => setShowSetups(e.target.checked)} />
+              Limit orders ({setups.length})
+            </label>
+            {showSetups &&
+              setups.map((s) => (
+                <span key={s.id} className="num rounded border border-gold/40 bg-gold/5 px-1.5 py-0.5 text-ink">
+                  {setupTitle(s)} · entry {formatNumber(s.entry, digits)} · SL {formatNumber(s.stopLoss, digits)}
+                  {s.takeProfit != null ? ` · TP ${formatNumber(s.takeProfit, digits)}` : ''}
+                </span>
+              ))}
+          </div>
+        )}
         {candles.isPending ? (
           <Skeleton className={cn(area, 'm-3 rounded')} />
         ) : candles.isError ? (
@@ -121,6 +140,7 @@ export function ChartWorkspace({ instrument, timeframe, onInstrument, onTimefram
               digits={digits}
               lines={lines}
               overlays={visibleOverlays}
+              setups={showSetups ? setups : []}
               showVolume={showVolume}
               watermark={isDemo ? 'Demo data' : undefined}
               className={cn('relative w-full', area)}

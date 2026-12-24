@@ -126,6 +126,11 @@ normal-priority "Limit order cancelled" notification rather than a failure alarm
 
 Trailing stops and changing a resting order's price are not supported.
 
+**On the chart.** *Charts & Analysis* draws each trade's limit order setup for the selected instrument (signed in only):
+the entry as a gold line labelled with where it stands (awaiting your approval, approved and not placed yet, waiting at
+the broker, filled), and the stop-loss and take-profit as dotted lines. The "Limit orders" checkbox above the chart hides
+them. The lines come from Module 07 and Module 09 records; nothing is computed in the browser.
+
 ## Duplicates and uncertain outcomes
 
 * Each request has a deterministic broker `clientId` (`AU` + 16 hex characters) and AURUM's magic number `909090`.
