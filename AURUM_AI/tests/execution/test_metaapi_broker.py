@@ -139,6 +139,24 @@ def test_a_definite_refusal_raises_refused(response):
     assert len(fake.posts) == 1                                     # never retried
 
 
+def test_a_validation_error_keeps_the_parameters_metaapi_names():
+    fake = FakeMetaApi(trade=lambda body: httpx.Response(400, json={
+        "id": "8101", "error": "ValidationError", "message": "Validation failed (8101)",
+        "details": [{"parameter": "clientId", "message": "must follow strategyId_positionId_orderId format"}]}))
+    with pytest.raises(BrokerRefused) as exc:
+        broker(fake).send(buy())
+    assert "clientId: must follow strategyId_positionId_orderId format" in str(exc.value)
+    assert exc.value.code == "ValidationError" and exc.value.body["details"][0]["parameter"] == "clientId"
+
+
+def test_client_id_has_metaapis_shape_and_fits_with_the_comment():
+    from aurum.execution.service import COMMENT, client_id_for
+    cid = client_id_for("4a62b3ac-930b-465d-8aff-99d8bbae02af")
+    assert cid == "AU_4A62B3AC930B465D_1"
+    assert len(cid.split("_")) == 3 and all(part.isalnum() for part in cid.split("_"))
+    assert len(cid) + len(COMMENT) <= 26
+
+
 @pytest.mark.parametrize("response", [httpx.Response(500, json={}), httpx.Response(504, text="gateway timeout")])
 def test_a_server_error_after_sending_is_ambiguous(response):
     fake = FakeMetaApi(trade=lambda body: response)
@@ -203,7 +221,7 @@ def test_limit_order_body_has_price_stops_and_expiry():
     (body,) = fake.posts
     assert body["actionType"] == "ORDER_TYPE_SELL_LIMIT" and body["openPrice"] == 1.102 and body["symbol"] == "EURUSDm"
     assert body["stopLoss"] == 1.105 and body["takeProfit"] == 1.09 and "slippage" not in body
-    assert body["expiration"] == {"type": "ORDER_TIME_SPECIFIED", "time": "2026-12-24T22:22:00Z"}
+    assert body["expiration"] == {"type": "ORDER_TIME_SPECIFIED", "time": "2026-12-24T22:22:00.000Z"}
 
 
 def test_cancel_sends_only_the_order_id():
