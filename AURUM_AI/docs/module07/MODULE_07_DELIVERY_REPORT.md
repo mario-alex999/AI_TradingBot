@@ -287,7 +287,7 @@ docker compose -f docker-compose.n8n.yml --env-file .env up -d          # n8n (o
 |---|---|
 | Real execution, fills and live positions from Module 09 | **Blocked:** Module 09 does not exist. The contract is ready and tested with an adapter |
 | Pending-order management (cancel or modify a pending order) | **Blocked:** no source reports pending orders before Module 09. The API returns `NOT_AVAILABLE`, and the UI does not offer the action |
-| Module 10 consumption of health and events | **Blocked:** Module 10 does not exist. The endpoints and events are ready |
+| Module 10 consumption of health and events | Done in Module 10: it reads the approval records directly (see [MODULE_10_MONITORING.md](../MODULE_10_MONITORING.md)) |
 | Importing and activating the n8n workflows in the running n8n | Needs a person: choosing the credential in the n8n UI. Workflow files ship inactive by design |
 | Live email and Telegram delivery | Needs SMTP and Telegram credentials from the owner. The adapters are tested with fakes, and a missing configuration is recorded as `not_configured` |
 | Line-coverage figure | No coverage tool available offline in this environment |
@@ -317,7 +317,7 @@ docker compose -f docker-compose.n8n.yml --env-file .env up -d          # n8n (o
 | Outbox and events | COMPLETED | Outbox, webhook retry and dead letter, pull, SSE (tested) |
 | n8n integration | PARTIALLY COMPLETED | Transport and workflows done and tested. Not imported into the live n8n |
 | Module 05 integration (in and feedback) | COMPLETED | Sync and feedback tests (fakes). Real read and intake path verified read-only against the dev database. Feedback never changes the Module 07 decision |
-| Module 10 integration | PARTIALLY COMPLETED | Health, statistics and events exposed. No consumer exists |
+| Module 10 integration | COMPLETED | Module 10 reads the approval records (R basis, queue health). See [MODULE_10_MONITORING.md](../MODULE_10_MONITORING.md) |
 | Audit trail | COMPLETED | Hash chain, tamper detection test, append-only triggers |
 | Authentication, roles, CSRF, service tokens | COMPLETED | `test_api_security.py` |
 | Approval dashboard functional | COMPLETED | `ApprovalsPage`. Frontend tests |

@@ -76,12 +76,14 @@ flowchart LR
   - Deduplicate on `idempotency_key` (`exec:<approval id>`).
 - **While `EXECUTION_MODE=off`** (the default), approved requests stay `EXECUTION_PENDING` and nothing is executed.
 
-## Module 10: monitoring (CONTRACT ONLY)
+## Module 10: monitoring
 - `GET /approvals/health`: schema readiness, audit-chain verification, the dependency status of Modules 05, 06 and 09,
   outbox pending and dead counts, and notification failures. `approvals status` on the CLI shows the same.
 - `GET /approvals/statistics?since=`: counts, approval and rejection rates, time to decision.
-- All outbox events are available for monitoring through pull or SSE. Module 10 does not exist yet, so nothing consumes
-  these today.
+- All outbox events are available for monitoring through pull or SSE.
+- Module 10 ([MODULE_10_MONITORING.md](../MODULE_10_MONITORING.md)) reads the approval records directly: the approved
+  risk amount is the basis of every R multiple, and the queue, expiry and notification state feed its Module 07 health
+  check. It never changes an approval.
 
 ## Frontend
 - **Sign-in** (`/login`): a server account when the backend has users, otherwise the demo workspace.

@@ -343,6 +343,20 @@ python -m aurum.cli execution run          # one pass, exactly as the worker run
 
 Start with [docs/MODULE_09_EXECUTION.md](docs/MODULE_09_EXECUTION.md). Dashboard: *Trading → Trade Execution*.
 
+## Module 10 - Intelligence & Observability Centre
+
+Reads the records of Modules 01 to 09 and the account mirror and reports two things. **Trading Intelligence:**
+broker-confirmed results of the trades AURUM sent, traced back to the approval (R multiples from the approved risk,
+equity and drawdown, attribution by strategy, instrument, session and more, the AI idea funnel, execution quality,
+portfolio), with BACKTEST, SIMULATION, DEMO and LIVE always kept apart, data-quality statuses and N/A instead of
+invented figures. **Operations Intelligence:** functional health of every module and n8n, workflow reliability, an
+error index, alerts (deduplicated, escalated, sent to Telegram) and incidents, availability, and frozen reports. It
+runs as the worker's `monitoring` step (every 5 minutes) and never places, changes or closes an order or changes a
+risk setting.
+
+Start with [docs/MODULE_10_MONITORING.md](docs/MODULE_10_MONITORING.md) and [docs/MODULE_10_METRICS.md](docs/MODULE_10_METRICS.md).
+Dashboard: *Intelligence Centre → Trading Intelligence, System Health, Reports*.
+
 ## Project layout
 ```
 aurum/  config.py · logging_config.py · cli.py
@@ -362,6 +376,7 @@ aurum/  config.py · logging_config.py · cli.py
                                          repository · service · simulation · cli (never places trades)
         approvals/                       Module 07: human approval, trade-management requests, notifications
         execution/                       Module 09: state machine · checks · broker adapters (MetaApi, mock) · reconciliation
+        monitoring/                      Module 10: sources · metrics · analytics · operations · alerts · reports (read-only)
         orchestration/                   Module 08: registry · executions · events · worker · one module per
                                          WF08 workflow (n8n files in n8n/workflows/)
         exporters/market_data_exporter.py

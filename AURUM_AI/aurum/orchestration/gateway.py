@@ -68,7 +68,7 @@ DEFAULT_MODULES: tuple[tuple[str, str, str | None, bool], ...] = (
     ("module_06", "Module 06 - Risk Management", "/risk/health", False),
     ("module_07", "Module 07 - Human Approval", "/approvals/health", True),
     ("module_09", "Module 09 - MT5 Execution", "/execution/health", True),
-    ("module_10", "Module 10 - Monitoring and Analytics", "/health", True),
+    ("module_10", "Module 10 - Monitoring and Analytics", "/monitoring/health", True),
 )
 
 

@@ -21,6 +21,9 @@ import {
   ClipboardCheck,
   Workflow,
   Send,
+  Gauge,
+  HeartPulse,
+  FileText,
   type LucideIcon,
 } from 'lucide-react';
 import type { Permission } from '@/types/auth';
@@ -68,6 +71,14 @@ export const NAV_GROUPS: NavGroup[] = [
       { path: '/risk', label: 'Risk Management', icon: ShieldCheck, permission: 'view:risk' },
       { path: '/backtesting', label: 'Backtesting', icon: FlaskConical, permission: 'view:trading' },
       { path: '/performance', label: 'Performance Analytics', icon: PieChart, permission: 'view:trading' },
+    ],
+  },
+  {
+    label: 'Intelligence Centre',
+    items: [
+      { path: '/insights', label: 'Trading Intelligence', icon: Gauge, permission: 'view:trading' },
+      { path: '/system-health', label: 'System Health', icon: HeartPulse, permission: 'view:dashboard' },
+      { path: '/reports', label: 'Reports', icon: FileText, permission: 'view:dashboard' },
     ],
   },
   {

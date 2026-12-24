@@ -51,3 +51,8 @@ that a future-dated stored tick is never shown as the latest price.
 Module 09 (execution, DEMO only) has its own tests in `tests/execution/`: the engine and state machine against the
 real Module 07 service and a scripted mock broker, the MetaApi trade adapter against a mocked REST API, and the HTTP
 API (roles, human-only controls, no endpoint that places an order). See [MODULE_09_EXECUTION.md](MODULE_09_EXECUTION.md).
+
+Module 10 (Intelligence & Observability Centre) has its tests in `tests/monitoring/`: the metric formulas, tracing of
+trades on the real Module 07 service and Module 09 engine, environment and currency separation, a check that a full
+monitoring pass changes nothing in Modules 01 to 09, health checks, the alert and incident lifecycle, and the API
+(roles, account scope, no endpoint that trades). See [MODULE_10_MONITORING.md](MODULE_10_MONITORING.md).
