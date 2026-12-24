@@ -186,3 +186,46 @@ def test_s10_stale_market_data_blocks_approval(h):
     res = h.approve(aid)
     assert res["status"] == "INVALIDATED" and "stale" in res["status_reason"]
     assert not events(h, "trade.approved_for_execution")
+
+
+def test_s10b_live_broker_price_covers_a_pause_in_the_stored_feed(h):
+    """The stored feed paused (quote 10 min old) but the broker itself quoted 3 s ago: the approval goes through, and
+    the 120 s limit still applies to the live price."""
+    aid = h.ingest(110)["approval_id"]
+    h.risk.quote_age = timedelta(minutes=10)
+    live = {"at": h.clock() - timedelta(seconds=3), "calls": 0}
+
+    def live_quote(symbol):
+        live["calls"] += 1
+        assert symbol == "EURUSD"
+        return live["at"]
+    h.svc.live_quote = live_quote
+    res = h.approve(aid)
+    assert res["status"] in ("APPROVED", "EXECUTION_PENDING")
+    assert live["calls"] >= 2                      # approval check and the handoff check
+
+
+def test_s10c_old_or_future_live_price_does_not_bypass_the_limit(h):
+    h.risk.quote_age = timedelta(minutes=10)
+    for n, at in ((111, h.clock() - timedelta(minutes=5)), (112, h.clock() + timedelta(hours=1)), (113, None)):
+        aid = h.ingest(n)["approval_id"]
+        h.svc.live_quote = lambda symbol, at=at: at
+        with pytest.raises(ApprovalError) as e:
+            h.approve(aid)
+        assert any("stale" in d for d in e.value.details), e.value.details
+        assert h.view(aid)["status"] == "PENDING"
+
+
+def test_s10d_live_price_failure_falls_back_to_stored_quote(h):
+    aid = h.ingest(114)["approval_id"]
+    h.risk.quote_age = timedelta(seconds=5)
+
+    def broken(symbol):
+        raise RuntimeError("MetaApi down (test)")
+    h.svc.live_quote = broken
+    assert h.approve(aid)["status"] in ("APPROVED", "EXECUTION_PENDING")     # fresh stored quote: live not needed
+    aid2 = h.ingest(115)["approval_id"]
+    h.risk.quote_age = timedelta(minutes=10)
+    with pytest.raises(ApprovalError) as e:
+        h.approve(aid2)
+    assert any("stale" in d for d in e.value.details)

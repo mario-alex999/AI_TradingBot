@@ -58,7 +58,8 @@ These are settings rather than environment variables, listed here for completene
 - `expiry`: `by_timeframe` minutes, symbol, strategy and high-volatility overrides, `min_minutes`, `max_minutes`,
   `honour_idea_expiry`, `expiring_soon_minutes`.
 - `review`:
-  - `risk_review_policy` (`acknowledge` | `block`), `risk_max_age_seconds` (300), `market_data_max_age_seconds` (120).
+  - `risk_review_policy` (`acknowledge` | `block`), `risk_max_age_seconds` (300), `market_data_max_age_seconds` (120; with
+    `MARKET_DATA_BACKEND=metaapi` and `METAAPI_LIVE_QUOTES=true` a fresh live broker price also satisfies it).
   - `require_comment_on_approve`, `rejection_reasons`, `required_evidence`.
   - `multi_person` (`enabled`, `required_approvals`, `min_risk_pct`), `reviewers_see_assigned_only`.
 - `handoff`: `revalidate_risk` (`always` | `if_older_than`), `revalidate_if_older_than_seconds`, `allowed_accounts`.

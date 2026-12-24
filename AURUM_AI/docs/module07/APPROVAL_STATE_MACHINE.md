@@ -74,7 +74,10 @@ The refusal is audited as `approve.refused`.
 8. The Module 06 decision is not `BLOCK` or `ERROR`. These can never be approved, by anyone, under any policy.
 9. For a `REVIEW` decision, policy allows approving it and every warning's `ruleId` is in `acknowledgedWarnings`.
 10. The Module 06 assessment is still valid (`validate`) and younger than `review.risk_max_age_seconds`. The latest quote
-    is younger than `review.market_data_max_age_seconds`.
+    is younger than `review.market_data_max_age_seconds`. With `MARKET_DATA_BACKEND=metaapi`, when the stored quote is
+    older than that, the time of the live broker price (MetaApi `current-price`, read-only) counts if it is newer, so a
+    short pause in the price feed does not block an approval. The same limit applies to the live price; one more than
+    2 minutes in the future is ignored. The handoff check uses the same rule.
 11. The `confirmation` matches the current symbol, direction, entry, stop-loss, take-profit, position size and maximum
     risk exactly. Numbers are compared as decimals.
 12. The person has not already decided on this request (`409 ALREADY_DECIDED`). With multi-person policy, the request

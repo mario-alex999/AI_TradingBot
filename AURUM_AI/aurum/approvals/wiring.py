@@ -40,4 +40,19 @@ def build_service(engine: Any, settings: Any, risk: Callable[[], Any] | None = N
         return risk().data.quote(symbol, now)
 
     return ApprovalService(engine, settings, InProcessRiskGateway(risk), Module05Source(decision), Module04Evidence(intelligence),
-                           AccountMirrorPositions(engine, quote))
+                           AccountMirrorPositions(engine, quote), live_quote=live_quote_time(settings, engine))
+
+
+def live_quote_time(settings: Any, engine: Any) -> Callable[[str], datetime | None] | None:
+    """With MARKET_DATA_BACKEND=metaapi (and METAAPI_LIVE_QUOTES on), the time of the live broker price for a symbol,
+    read through the shared, rate-limited MetaApi cache the dashboard quotes use (read-only GET current-price).
+    None otherwise, so the approval freshness check uses the stored quotes only."""
+    from aurum.api.live_quotes import live_enabled, shared_live_quotes
+    if not live_enabled(settings):
+        return None
+
+    def get(symbol: str) -> datetime | None:
+        live = shared_live_quotes(settings, engine)
+        tick = live.get().get(symbol) if live is not None else None
+        return tick.get("ts_utc") if tick else None
+    return get
