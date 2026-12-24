@@ -257,6 +257,10 @@ def build_routers(state: AppState, svc: Callable[[], ApprovalService]) -> tuple[
                  snapshot_id: str | None = Query(None, alias="snapshotId")) -> Any:
         return run(response, lambda: svc().evidence(approval_id, who, snapshot_id))
 
+    @a.get("/{approval_id}/price")
+    def price(approval_id: str, response: Response, who: Principal = View) -> Any:
+        return run(response, lambda: svc().price_view(approval_id, who))
+
     @a.get("/{approval_id}/history")
     def history(approval_id: str, response: Response, who: Principal = View) -> Any:
         return run(response, lambda: {"items": svc().history(approval_id, who)})

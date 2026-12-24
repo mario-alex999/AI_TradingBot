@@ -5,6 +5,8 @@ implementation, and so a module can later move behind HTTP without changing the 
 - ``IdeaSource``   -> Module 05 trade candidates (read) and status write-back.
 - ``PositionSource`` -> positions: Module 09 when it reports them; until then the read-only account mirror.
 - ``EvidenceSource`` -> Modules 02-04 context through Module 04's analysis.
+- ``PriceSource``  -> current bid/ask (stored Module 01 quote or the live broker price) and the stored ticks since a
+  request opened, so a request whose price already reached its stop-loss or take-profit is closed before approval.
 
 None of these can place, modify or close an order.
 """
@@ -204,6 +206,100 @@ class AccountMirrorPositions:
                     "take_profit": Decimal(str(r.take_profit)) if r.take_profit else None,
                     "unrealized_pnl": Decimal(str(r.pnl)), "realized_pnl": None, "status": "OPEN", "opened_at": r.open_time})
             return out, (snap.captured_at if snap else None)
+
+
+# ---- prices (Module 01 stored ticks and the live broker price) ------------------------------------------------------------
+LIVE_FUTURE_TOLERANCE_SECONDS = 120      # a live price further ahead than this is a clock problem, not a fresh price
+
+
+class PriceSource(Protocol):
+    def current(self, symbol: str, now: datetime, max_age_seconds: float | None = None,
+                prefer_live: bool = False) -> dict[str, Any] | None: ...
+    def first_crossing(self, symbol: str, side: str, above: bool, level: Decimal, since: datetime,
+                       until: datetime) -> tuple[Decimal, datetime] | None: ...
+    def pip_size(self, symbol: str) -> tuple[Decimal | None, str]: ...
+
+
+def _utc(t: datetime) -> datetime:
+    from datetime import timezone
+    return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
+
+
+class MarketPrices:
+    """Read-only prices for Module 07.
+
+    ``current`` returns ``{"bid", "ask", "at", "source"}``: the stored quote (Module 06's view of Module 01) or the live
+    broker price (MetaApi current-price, through the shared dashboard cache), whichever is newer. With ``prefer_live``
+    off, the live price is only read when the stored quote is missing or older than ``max_age_seconds`` (the worker
+    tick, which runs right after the broker feed stored fresh ticks). ``first_crossing`` finds the first stored tick
+    since a time whose bid or ask was at or beyond a level. Nothing here writes anything or talks to an order path."""
+
+    def __init__(self, engine: Any, stored: Callable[[str, datetime], Any] | None,
+                 live: Callable[[str], dict[str, Any] | None] | None = None, spec: Callable[[str], Any] | None = None):
+        self.engine, self.stored, self.live, self.spec = engine, stored, live, spec
+
+    def _live(self, symbol: str, now: datetime) -> dict[str, Any] | None:
+        if self.live is None:
+            return None
+        try:
+            t = self.live(symbol)
+        except Exception as exc:  # noqa: BLE001 - the live price is optional; the stored one still counts
+            log.warning("Live broker price unavailable", extra={"symbol": symbol, "error": str(exc)[:200]})
+            return None
+        if not t or t.get("bid") is None or t.get("ask") is None or t.get("ts_utc") is None:
+            return None
+        at = _utc(t["ts_utc"])
+        if (at - now).total_seconds() > LIVE_FUTURE_TOLERANCE_SECONDS:
+            return None
+        return {"bid": Decimal(str(t["bid"])), "ask": Decimal(str(t["ask"])), "at": min(at, now), "source": "broker_live"}
+
+    def current(self, symbol: str, now: datetime, max_age_seconds: float | None = None,
+                prefer_live: bool = False) -> dict[str, Any] | None:
+        stored = None
+        if self.stored is not None:
+            try:
+                q = self.stored(symbol, now)
+            except Exception as exc:  # noqa: BLE001
+                log.info("Stored quote unavailable", extra={"symbol": symbol, "error": type(exc).__name__})
+                q = None
+            if q is not None and q.bid is not None and q.ask is not None:
+                stored = {"bid": Decimal(str(q.bid)), "ask": Decimal(str(q.ask)), "at": _utc(q.at), "source": str(q.source)}
+        if not prefer_live and stored is not None and max_age_seconds is not None \
+                and (now - stored["at"]).total_seconds() <= max_age_seconds:
+            return stored
+        live = self._live(symbol, now)
+        if live is not None and (stored is None or live["at"] >= stored["at"]):
+            return live
+        return stored
+
+    def first_crossing(self, symbol: str, side: str, above: bool, level: Decimal, since: datetime,
+                       until: datetime) -> tuple[Decimal, datetime] | None:
+        from sqlalchemy import and_, select
+
+        from aurum.database.connection import session_scope
+        from aurum.database.models import Instrument, MarketTick
+        col = MarketTick.ask if side == "ask" else MarketTick.bid
+        cond = col >= float(level) if above else col <= float(level)
+        with session_scope(self.engine) as s:
+            iid = s.execute(select(Instrument.id).where(Instrument.symbol == symbol)).scalar()
+            if iid is None:
+                return None
+            row = s.execute(select(col, MarketTick.ts_utc).where(and_(
+                MarketTick.instrument_id == iid, MarketTick.ts_utc >= since, MarketTick.ts_utc <= until, col.is_not(None),
+                cond)).order_by(MarketTick.ts_utc).limit(1)).first()
+        return (Decimal(str(row[0])), _utc(row[1])) if row else None
+
+    def pip_size(self, symbol: str) -> tuple[Decimal | None, str]:
+        """A pip for forex (10 points on 5- and 3-digit quotes); otherwise one point."""
+        if self.spec is None:
+            return None, "points"
+        try:
+            sp = self.spec(symbol)
+        except Exception:  # noqa: BLE001 - no stored specification: distances are shown in price only
+            return None, "points"
+        if sp.digits in (3, 5):
+            return Decimal(str(sp.point)) * 10, "pips"
+        return Decimal(str(sp.point)), "points"
 
 
 # ---- evidence (Modules 02-04) ----------------------------------------------------------------------------------------------

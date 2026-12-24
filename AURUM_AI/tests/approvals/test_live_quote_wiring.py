@@ -33,3 +33,17 @@ def test_reads_symbol_time_from_shared_cache(monkeypatch):
     get = live_quote_time(_settings(), object())
     assert get("EURUSD") == at
     assert get("GBPUSD") is None
+
+
+def test_live_tick_reads_bid_ask_from_shared_cache(monkeypatch):
+    from aurum.approvals.wiring import live_tick
+    at = datetime(2026, 12, 24, 13, 31, tzinfo=timezone.utc)
+
+    class Cache:
+        def get(self):
+            return {"EURUSD": {"bid": 1.1, "ask": 1.1001, "ts_utc": at}}
+    monkeypatch.setattr(lq, "shared_live_quotes", lambda settings, engine: Cache())
+    assert live_tick(_settings(market_data_backend="mt5"), object()) is None
+    get = live_tick(_settings(), object())
+    assert get("EURUSD")["ask"] == 1.1001
+    assert get("GBPUSD") is None

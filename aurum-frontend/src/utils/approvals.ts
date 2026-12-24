@@ -1,4 +1,4 @@
-import type { ApprovalStatus } from '@/types/approvals';
+import type { ApprovalPrice, ApprovalStatus } from '@/types/approvals';
 
 export const STATUS_LABEL: Record<ApprovalStatus, string> = {
   PENDING: 'Pending',
@@ -27,4 +27,13 @@ export function priceDigits(symbol: string): number {
   if (symbol.startsWith('XAU') || symbol.startsWith('XAG')) return 2;
   if (/^[A-Z]{6}$/.test(symbol)) return 5;
   return 2;
+}
+
+/** Why approving makes no sense any more (the price already reached the stop-loss or take-profit), or undefined. */
+export function deadTradeReason(p: ApprovalPrice | null | undefined): string | undefined {
+  if (!p) return undefined;
+  if (p.reached) return p.reached.message;
+  if (p.state === 'stop_passed') return `The price (${p.priceSide} ${p.price}) is already past the stop-loss (${p.stopLoss}).`;
+  if (p.state === 'target_passed') return `The price (${p.priceSide} ${p.price}) is already past the take-profit (${p.takeProfit}).`;
+  return undefined;
 }

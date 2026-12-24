@@ -58,6 +58,7 @@ strings or numbers. The server converts them to `Decimal`, and outbound event pa
 | POST | `/approvals/execution/results` | `execution:report` (service) | Module 09 reports `{eventId, executionRequestId, status, brokerTicket?, positionId?, filledVolume?, fillPrice?, message?}`. `status` is one of accepted, rejected, submitted, filled, partial, cancelled, failed. `submitted` also covers a limit order resting at the broker; `cancelled` (a limit order cancelled before it filled) moves the approval to EXECUTION_FAILED with a normal-priority "Limit order cancelled" notification |
 | GET | `/approvals/{id}` | view | Detail: request, idea, versions, decisions, risk assessments, modifications, handoff, related requests, disclaimer |
 | GET | `/approvals/{id}/evidence` | view | `?snapshotId=`. Sections plus `hash`. The UI sends this hash back on approve |
+| GET | `/approvals/{id}/price` | view | Current price for the approval screen: `bid`, `ask`, `priceSide` (ask for BUY, bid for SELL), `price`, `ageSeconds`, `source` (`broker_live` or the stored feed), `fresh`, `toEntry`/`toStop`/`toTarget` (positive = still on the right side) with `…Pips` and `pipUnit`, `state` (`waiting_for_entry`, `through_entry`, `stop_passed`, `target_passed`, `stale`, `no_price`) and `reached` (the first stop-loss or take-profit touch since the request opened, with `message`). Read-only |
 | GET | `/approvals/{id}/history` | view | Audit rows for the request |
 | POST | `/approvals/{id}/review` | `approvals:decide` (person) | `PENDING` → `UNDER_REVIEW`. Never approves |
 | POST | `/approvals/{id}/approve` | `approvals:decide` (person) | See below |
@@ -109,6 +110,7 @@ session, with `source: "approvals"`, `notificationId`, `approvalId`, `management
 | `FORBIDDEN`, `CSRF_FAILED` | 403 | Missing permission or human-only route, or a missing or wrong CSRF token |
 | `NOT_FOUND`, `IDEA_NOT_FOUND` | 404 | |
 | `APPROVAL_CHECKS_FAILED` | 409 | Approval refused. `details` lists each reason |
+| `PRICE_PASSED_LEVEL` | 409 | The price already reached the stop-loss or take-profit since the request opened. The request was closed (`INVALIDATED`); `details` gives the level, price and time |
 | `STALE_VERSION`, `CONCURRENT_CHANGE` | 409 | The request changed. Reload it |
 | `NOT_PENDING`, `EXPIRED`, `ALREADY_DECIDED`, `ALREADY_HANDED_OFF`, `NOT_CANCELLABLE` | 409 | Wrong state |
 | `REQUEST_ACTIVE`, `POSITION_NOT_OPEN` | 409 | Management conflicts |

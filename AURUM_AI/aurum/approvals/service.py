@@ -29,7 +29,7 @@ from aurum.approvals.db_models import (ApprovalAuditLog, ApprovalDecision, Appro
                                        ExecutionHandoff, ExecutionResult, ManagedPosition, ModificationRequest,
                                        Notification, NotificationDelivery, ReviewerAssignment, RiskAssessmentSnapshot,
                                        TradeIdea, TradeIdeaVersion, TradeManagementDecision, TradeManagementRequest)
-from aurum.approvals.gateways import EvidenceSource, GatewayUnavailable, IdeaSource, PositionSource, RiskGateway
+from aurum.approvals.gateways import EvidenceSource, GatewayUnavailable, IdeaSource, PositionSource, PriceSource, RiskGateway
 from aurum.approvals.policy import Policy, load_seed
 from aurum.approvals.repository import ApprovalRepository, SchemaNotReady, utc
 from aurum.approvals.states import (ACTIVE, OPEN, ApprovalStatus as S, IllegalTransition, ManagementStatus as MS, check,
@@ -90,7 +90,7 @@ class ApprovalService:
     def __init__(self, engine: Any, settings: Any, risk: RiskGateway, ideas: IdeaSource | None = None,
                  evidence: EvidenceSource | None = None, positions: PositionSource | None = None,
                  clock: Callable[[], datetime] | None = None, seed_policy: Policy | None = None,
-                 live_quote: Callable[[str], datetime | None] | None = None):
+                 live_quote: Callable[[str], datetime | None] | None = None, prices: PriceSource | None = None):
         self.engine = engine
         self.settings = settings
         self.repo = ApprovalRepository(engine)
@@ -100,6 +100,9 @@ class ApprovalService:
         # Optional live broker price time (MetaApi current-price, read-only). Used only when the stored quote is too
         # old, so a short pause in the price feed does not block an approval while the broker itself is quoting.
         self.live_quote = live_quote
+        # Optional current bid/ask and stored-tick history, so a request whose price already reached its stop-loss or
+        # take-profit is closed before anyone approves it (and the approval screen can show the live price).
+        self.prices = prices
 
     def now(self) -> datetime:
         return self.clock()
@@ -551,8 +554,10 @@ class ApprovalService:
         quote_at = self._quote_time(req.symbol, max_age_seconds=self.policy_obj().review.market_data_max_age_seconds)
         locks = self._locks(req.symbol, req.strategy)
         idea_ok, idea_reason = self._idea_still_valid(idea)
+        breach = self._level_breach(req, self.now(), self.policy_obj().review.market_data_max_age_seconds, prefer_live=True)
 
         now = self.now()
+        closed_assessment: str | None = None
         with self.repo.write() as s:
             policy, pv = self._policy(s)
             req = self._load(s, approval_id)
@@ -563,12 +568,19 @@ class ApprovalService:
             if req.expires_at <= now:
                 self._move(s, req, S.EXPIRED.value, SYSTEM, "Expired before approval.", now, event="approval.expired")
                 failure = ApprovalError(409, "EXPIRED", "This request has expired and cannot be approved.")
+            elif breach is not None and policy.review.close_when_price_passes_levels:
+                # the trade is already dead: close it with the reason instead of leaving it open to be approved later
+                msg = self._close_for_price(s, policy, req, breach, now)
+                closed_assessment = req.risk_assessment_id
+                failure = ApprovalError(409, "PRICE_PASSED_LEVEL", msg, [msg])
             elif int(body.get("request_version") or 0) != req.version:
                 raise ApprovalError(409, "STALE_VERSION", "The request changed since you loaded it (for example a risk "
                                                           "revalidation). Review it again before approving.")
             if failure is None:
                 errs = self._approval_problems(s, req, idea_ok, idea_reason, risk_check, quote_at, locks, policy, who, body, now)
                 errs = problems + errs
+                if breach is not None:                      # policy keeps the request open, but it is still refused
+                    errs.append(self._breach_message(req, breach))
                 if errs:
                     self.repo.audit(s, actor=who.username, actor_kind="user", action="approve.refused",
                                     entity_type="approval_request", entity_id=req.approval_id, approval_id=req.approval_id,
@@ -601,6 +613,8 @@ class ApprovalService:
                 response = self.request_view(req)
                 self.repo.remember(s, f"approve:{approval_id}", key, stable_hash(body), 200, response, now)
         if failure is not None:
+            if closed_assessment:
+                self._cancel_assessment_later(closed_assessment, "Approval request closed: the price passed a trade level.")
             raise failure
         if response["status"] == S.APPROVED.value:
             try:
@@ -976,7 +990,157 @@ class ApprovalService:
             m = self._expire_management(s, now, policy)
         for a in expired:
             self._cancel_assessment_later(a, "Approval request expired in Module 07.")
-        return {"expired": len(expired), "expiring_soon": warned, "management_expired": m}
+        try:
+            closed = self.close_dead_requests()["closed"]
+        except Exception as exc:  # noqa: BLE001 - a price problem must not stop the expiry pass
+            log.warning("Price-level check of open requests failed", extra={"error": str(exc)[:200]})
+            closed = 0
+        return {"expired": len(expired), "expiring_soon": warned, "management_expired": m, "price_closed": closed}
+
+    # ==== trades that died before approval ======================================================================================
+    def _level_breach(self, req: ApprovalRequest, now: datetime, max_age_seconds: float, *,
+                      prefer_live: bool = False) -> dict[str, Any] | None:
+        """Whether the price already reached the request's stop-loss or take-profit since the request opened: in the
+        current price (stored or live from the broker, if no older than ``max_age_seconds``) or in any stored tick since
+        ``created_at``. Uses the same side as Module 09: the ask for a BUY, the bid for a SELL. None when it did not, when
+        prices are unavailable, or when no price source is configured (Module 09 still checks at the moment of sending)."""
+        if self.prices is None or req.stop_loss is None:
+            return None
+        buy = req.direction == "BUY"
+        side, sign = ("ask", 1) if buy else ("bid", -1)
+        sl, tp = req.stop_loss, req.take_profit
+        try:
+            q = self.prices.current(req.symbol, now, max_age_seconds, prefer_live)
+            if q is not None and (now - q["at"]).total_seconds() <= max_age_seconds:
+                price = q[side]
+                if sign * (price - sl) <= 0:
+                    return {"level": "stop_loss", "level_price": sl, "price": price, "side": side, "at": q["at"],
+                            "source": q["source"]}
+                if tp is not None and sign * (tp - price) <= 0:
+                    return {"level": "take_profit", "level_price": tp, "price": price, "side": side, "at": q["at"],
+                            "source": q["source"]}
+            since = utc(req.created_at)
+            hits = []
+            stop = self.prices.first_crossing(req.symbol, side, not buy, sl, since, now)   # BUY: ask <= SL; SELL: bid >= SL
+            if stop is not None:
+                hits.append({"level": "stop_loss", "level_price": sl, "price": stop[0], "side": side, "at": stop[1],
+                             "source": "stored_ticks"})
+            if tp is not None:
+                target = self.prices.first_crossing(req.symbol, side, buy, tp, since, now)  # BUY: ask >= TP; SELL: bid <= TP
+                if target is not None:
+                    hits.append({"level": "take_profit", "level_price": tp, "price": target[0], "side": side,
+                                 "at": target[1], "source": "stored_ticks"})
+        except Exception as exc:  # noqa: BLE001 - no price: nothing is closed; the other checks and Module 09 still apply
+            log.warning("Price-level check unavailable", extra={"approval": req.approval_id, "error": str(exc)[:200]})
+            return None
+        return min(hits, key=lambda h: h["at"]) if hits else None
+
+    @staticmethod
+    def _breach_message(req: ApprovalRequest, b: dict[str, Any]) -> str:
+        what = "stop-loss" if b["level"] == "stop_loss" else "take-profit"
+        return (f"The price reached the {what} ({b['level_price']}) before approval: {b['side']} {b['price']} at "
+                f"{utc(b['at']):%H:%M:%S} UTC. The setup is no longer valid, so this {req.direction} {req.symbol} request "
+                f"was closed and nothing was sent to execution.")
+
+    def _close_for_price(self, s: Session, policy: Policy, req: ApprovalRequest, b: dict[str, Any], now: datetime) -> str:
+        msg = self._breach_message(req, b)
+        self._move(s, req, S.INVALIDATED.value, SYSTEM, msg, now, event="approval.invalidated",
+                   details={"price_check": jsonable(b)})
+        what = "stop-loss" if b["level"] == "stop_loss" else "take-profit"
+        self._notify(s, policy, req, "approval.invalidated", "high",
+                     f"Closed: {req.direction} {req.symbol} reached its {what} before approval", msg, now)
+        return msg
+
+    def close_dead_requests(self) -> dict[str, int]:
+        """Closes (INVALIDATED) every open request whose price already reached its stop-loss or take-profit, with the
+        reason and a notification. Runs on each expiry pass. Safe to repeat: a request changes only while still open."""
+        if self.prices is None:
+            return {"checked": 0, "closed": 0}
+        policy = self.policy_obj()
+        if not policy.review.close_when_price_passes_levels:
+            return {"checked": 0, "closed": 0}
+        now = self.now()
+        with self.repo.read() as s:
+            reqs = s.execute(select(ApprovalRequest).where(ApprovalRequest.status.in_([x.value for x in OPEN]),
+                                                           ApprovalRequest.expires_at > now)).scalars().all()
+            s.expunge_all()
+        found = {}
+        for req in reqs:
+            b = self._level_breach(req, now, policy.review.market_data_max_age_seconds)
+            if b is not None:
+                found[req.approval_id] = b
+        freed: list[str | None] = []
+        for aid, b in found.items():
+            try:
+                with self.repo.write() as s:
+                    req = self._load(s, aid)
+                    if req.status not in (S.PENDING.value, S.UNDER_REVIEW.value):
+                        continue
+                    self._close_for_price(s, policy, req, b, now)
+                    freed.append(req.risk_assessment_id)
+            except ApprovalError as exc:        # changed concurrently (for example approved a moment ago)
+                log.info("Price close skipped", extra={"approval": aid, "error": exc.message[:200]})
+        for a in freed:
+            self._cancel_assessment_later(a, "Approval request closed: the price passed a trade level.")
+        return {"checked": len(reqs), "closed": len(freed)}
+
+    def price_view(self, approval_id: str, who: Principal) -> dict[str, Any]:
+        """The current price for the approval screen: bid/ask, its age and source, and how far it is from the entry,
+        stop-loss and take-profit (positive = still on the right side). Read-only."""
+        with self.repo.read() as s:
+            req = self._load(s, approval_id, lock=False)
+            self._visible(s, req, who)
+            s.expunge_all()
+        policy = self.policy_obj()
+        max_age = policy.review.market_data_max_age_seconds
+        now = self.now()
+        buy = req.direction == "BUY"
+        side, sign = ("ask", 1) if buy else ("bid", -1)
+        out: dict[str, Any] = {"approval_id": req.approval_id, "symbol": req.symbol, "direction": req.direction,
+                               "status": req.status, "price_side": side, "entry": req.entry, "stop_loss": req.stop_loss,
+                               "take_profit": req.take_profit, "max_age_seconds": max_age, "checked_at": now,
+                               "bid": None, "ask": None, "price": None, "at": None, "age_seconds": None, "source": None,
+                               "fresh": False, "pip_size": None, "pip_unit": "points", "to_entry": None, "to_stop": None,
+                               "to_target": None, "to_entry_pips": None, "to_stop_pips": None, "to_target_pips": None,
+                               "state": "no_price", "reached": None}
+        if self.prices is None:
+            return out
+        try:
+            q = self.prices.current(req.symbol, now, max_age, prefer_live=True)
+            pip, unit = self.prices.pip_size(req.symbol)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Approval price unavailable", extra={"approval": approval_id, "error": str(exc)[:200]})
+            return out
+        out.update(pip_size=pip, pip_unit=unit)
+        if q is None:
+            return out
+        price = q[side]
+        age = max(0, int((now - q["at"]).total_seconds()))
+        out.update(bid=q["bid"], ask=q["ask"], price=price, at=q["at"], age_seconds=age, source=q["source"],
+                   fresh=age <= max_age)
+
+        def dist(v: Decimal | None) -> tuple[Decimal | None, Decimal | None]:
+            if v is None:
+                return None, None
+            return v, (v / pip).quantize(Decimal("0.1")) if pip else None
+        out["to_entry"], out["to_entry_pips"] = dist(sign * (price - req.entry) if req.entry is not None else None)
+        out["to_stop"], out["to_stop_pips"] = dist(sign * (price - req.stop_loss) if req.stop_loss is not None else None)
+        out["to_target"], out["to_target_pips"] = dist(sign * (req.take_profit - price) if req.take_profit is not None else None)
+        if not out["fresh"]:
+            out["state"] = "stale"
+        elif out["to_stop"] is not None and out["to_stop"] <= 0:
+            out["state"] = "stop_passed"
+        elif out["to_target"] is not None and out["to_target"] <= 0:
+            out["state"] = "target_passed"
+        elif out["to_entry"] is not None and out["to_entry"] <= 0:
+            out["state"] = "through_entry"
+        else:
+            out["state"] = "waiting_for_entry"
+        if req.status in (S.PENDING.value, S.UNDER_REVIEW.value):
+            b = self._level_breach(req, now, max_age, prefer_live=False)
+            if b is not None:
+                out["reached"] = {**b, "message": self._breach_message(req, b)}
+        return out
 
     # ==== final validation and handoff =========================================================================================
     def handoff(self, approval_id: str) -> dict[str, Any]:

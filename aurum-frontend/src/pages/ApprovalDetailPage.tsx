@@ -7,10 +7,11 @@ import { QueryState } from '@/components/common/QueryState';
 import { Button } from '@/components/common/Button';
 import { Badge } from '@/components/common/Badge';
 import { Countdown, DirectionBadge, Field, Modal, ProblemList, RiskBadge, StatusBadge } from '@/components/approvals/ApprovalBits';
-import { errorProblems, priceDigits } from '@/utils/approvals';
+import { deadTradeReason, errorProblems, priceDigits } from '@/utils/approvals';
 import { ApproveDialog, ModifyDialog, RejectDialog } from '@/components/approvals/DecisionDialogs';
 import { EvidencePanel } from '@/components/approvals/EvidencePanel';
-import { useApprovalActions, useApprovalDetail, useApprovalEvidence, useApprovalHistory, useApprovalPolicy } from '@/hooks/useApprovals';
+import { useApprovalActions, useApprovalDetail, useApprovalEvidence, useApprovalHistory, useApprovalPolicy, useApprovalPrice } from '@/hooks/useApprovals';
+import { LivePrice } from '@/components/approvals/LivePrice';
 import { canServer, useAuthStore } from '@/stores/authStore';
 import { toast } from '@/stores/toastStore';
 import { describeError } from '@/utils/errors';
@@ -56,6 +57,9 @@ function Detail({ d }: { d: ApprovalDetail }) {
   const open = r.status === 'PENDING' || r.status === 'UNDER_REVIEW';
   const canDecide = canServer(user, 'approvals:decide');
   const seenHash = evidence.data?.data?.hash ?? null;
+  const priceQuery = useApprovalPrice(r.approvalId, open);
+  const price = priceQuery.data?.data ?? null;
+  const dead = open ? deadTradeReason(price) : undefined;
 
   // Opening the request marks it "under review". This never approves anything.
   const { mutate: markReview } = act.review;
@@ -71,7 +75,9 @@ function Detail({ d }: { d: ApprovalDetail }) {
         ? 'This request can no longer be approved'
         : !canDecide
           ? 'Your role cannot approve trades'
-          : undefined;
+          : dead
+            ? 'The price already reached the stop-loss or take-profit'
+            : undefined;
 
   return (
     <>
@@ -174,6 +180,16 @@ function Detail({ d }: { d: ApprovalDetail }) {
         </div>
 
         <div className="flex flex-col gap-5">
+          <Card>
+            <CardHeader
+              title="Live price"
+              subtitle={open ? 'Updates every few seconds. Distances are measured from the price your order would use.' : 'Price now (this request is closed)'}
+            />
+            <CardBody>
+              <LivePrice price={price} loading={priceQuery.isLoading} />
+            </CardBody>
+          </Card>
+
           <Card>
             <CardHeader title="Decision" subtitle={r.approvalsRequired > 1 ? `${r.approvalsRequired} approvals required` : undefined} />
             <CardBody className="flex flex-col gap-2">
@@ -297,6 +313,7 @@ function Detail({ d }: { d: ApprovalDetail }) {
         open={dialog === 'approve'}
         request={r}
         evidenceHash={seenHash}
+        price={price}
         pending={act.approve.isPending}
         error={act.approve.error}
         onClose={() => (setDialog(null), act.approve.reset())}

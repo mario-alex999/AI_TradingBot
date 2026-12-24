@@ -64,6 +64,39 @@ export interface ApprovalRequest {
   correlationId: string;
 }
 
+/** GET /approvals/{id}/price: the current price and how far it is from the trade levels (positive = still on the right side). */
+export type ApprovalPriceState = 'no_price' | 'stale' | 'stop_passed' | 'target_passed' | 'through_entry' | 'waiting_for_entry';
+
+export interface ApprovalPrice {
+  approvalId: string;
+  symbol: string;
+  direction: 'BUY' | 'SELL';
+  status: ApprovalStatus;
+  priceSide: 'bid' | 'ask';
+  bid: number | null;
+  ask: number | null;
+  price: number | null;
+  at: string | null;
+  ageSeconds: number | null;
+  source: string | null;
+  fresh: boolean;
+  maxAgeSeconds: number;
+  pipSize: number | null;
+  pipUnit: 'pips' | 'points';
+  entry: number;
+  stopLoss: number;
+  takeProfit: number | null;
+  toEntry: number | null;
+  toStop: number | null;
+  toTarget: number | null;
+  toEntryPips: number | null;
+  toStopPips: number | null;
+  toTargetPips: number | null;
+  state: ApprovalPriceState;
+  reached: { level: 'stop_loss' | 'take_profit'; levelPrice: number; price: number; side: string; at: string; source: string; message: string } | null;
+  checkedAt: string;
+}
+
 export interface ApprovalPage {
   items: ApprovalRequest[];
   total: number;
@@ -251,6 +284,7 @@ export interface ApprovalPolicyView {
       riskReviewPolicy: 'acknowledge' | 'block';
       riskMaxAgeSeconds: number;
       marketDataMaxAgeSeconds: number;
+      closeWhenPricePassesLevels?: boolean;
       rejectionReasons: string[];
       requireCommentOnApprove: boolean;
       multiPerson: { enabled: boolean; requiredApprovals: number };

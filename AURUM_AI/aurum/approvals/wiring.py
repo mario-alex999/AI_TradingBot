@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Callable
 
-from aurum.approvals.gateways import AccountMirrorPositions, InProcessRiskGateway, Module04Evidence, Module05Source
+from aurum.approvals.gateways import AccountMirrorPositions, InProcessRiskGateway, MarketPrices, Module04Evidence, Module05Source
 from aurum.approvals.service import ApprovalService
 
 
@@ -40,7 +40,21 @@ def build_service(engine: Any, settings: Any, risk: Callable[[], Any] | None = N
         return risk().data.quote(symbol, now)
 
     return ApprovalService(engine, settings, InProcessRiskGateway(risk), Module05Source(decision), Module04Evidence(intelligence),
-                           AccountMirrorPositions(engine, quote), live_quote=live_quote_time(settings, engine))
+                           AccountMirrorPositions(engine, quote), live_quote=live_quote_time(settings, engine),
+                           prices=MarketPrices(engine, quote, live_tick(settings, engine), lambda symbol: risk().data.spec(symbol)))
+
+
+def live_tick(settings: Any, engine: Any) -> Callable[[str], dict[str, Any] | None] | None:
+    """With MARKET_DATA_BACKEND=metaapi (and METAAPI_LIVE_QUOTES on), the live broker bid/ask for a symbol
+    (``{"bid", "ask", "ts_utc", ...}``) from the shared, rate-limited MetaApi cache; None otherwise."""
+    from aurum.api.live_quotes import live_enabled, shared_live_quotes
+    if not live_enabled(settings):
+        return None
+
+    def get(symbol: str) -> dict[str, Any] | None:
+        live = shared_live_quotes(settings, engine)
+        return live.get().get(symbol) if live is not None else None
+    return get
 
 
 def live_quote_time(settings: Any, engine: Any) -> Callable[[str], datetime | None] | None:

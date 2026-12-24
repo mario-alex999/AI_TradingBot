@@ -20,7 +20,7 @@ stateDiagram-v2
   PENDING --> CANCELLED
   UNDER_REVIEW --> CANCELLED
   PENDING --> INVALIDATED
-  UNDER_REVIEW --> INVALIDATED: idea withdrawn or superseded
+  UNDER_REVIEW --> INVALIDATED: idea withdrawn, superseded, or price reached SL/TP
   APPROVED --> EXECUTION_PENDING: final validation passed
   APPROVED --> INVALIDATED: final validation failed
   APPROVED --> CANCELLED: before handoff
@@ -87,6 +87,33 @@ The refusal is audited as `approve.refused`.
 
 Policy extras: `review.require_comment_on_approve`, and `review.reviewers_see_assigned_only` (reviewers act only on
 requests assigned to them).
+
+## Trades that died before approval (price reached the stop-loss or take-profit)
+A limit order whose price already reached its stop-loss or take-profit is no longer a valid trade, even if it was never
+filled. Module 07 does not leave such a request open to be approved:
+- **On every expiry pass** (`expire_due`, so the Module 07 worker and the hosted Module 08 tick's `approval_expiry`
+  step), `close_dead_requests` checks each open request. It moves the request to `INVALIDATED` with the reason (which
+  level, the price, its side and time), cancels its Module 06 assessment, and sends a high-priority
+  "Closed: … reached its stop-loss before approval" notification. `expire_due` reports the count as `price_closed`.
+- **At approval**, the same check runs with the freshest price (live from the broker when MetaApi is configured). A
+  dead request is closed the same way and the call answers `409 PRICE_PASSED_LEVEL` with the reason in `details`.
+
+The check, like Module 09's own check at sending, uses the **ask for a BUY and the bid for a SELL**: a BUY is dead once the
+ask is at or below the stop-loss or at or above the take-profit; a SELL once the bid is at or above the stop-loss or at
+or below the take-profit. It looks at:
+1. the current price: the stored quote, or the live broker price when that is newer (`MarketPrices.current`). A price
+   older than `review.market_data_max_age_seconds` is not used, and a live price more than 2 minutes in the future is
+   ignored;
+2. every stored tick (`market_ticks`) since the request opened (`MarketPrices.first_crossing`), so a touch between two
+   checks still counts even if the price came back.
+
+If prices cannot be read, nothing is closed; the other approval checks and Module 09's check at sending still apply.
+`review.close_when_price_passes_levels: false` keeps such requests open, but approving them is still refused (the reason
+is listed with the other failed checks).
+
+The approval screen shows the same price: `GET /approvals/{id}/price` (bid, ask, the side the order uses, age, source,
+and the distance to the entry, stop-loss and take-profit in pips for forex or points otherwise). The dashboard polls it
+every 3 seconds while the request is open and disables **Approve** with the reason once a level is reached.
 
 ## Expiry
 `Policy.expiry_window()` takes the shortest of the timeframe default (M5 5, M15 15, H1 60, H4 240, D1 1440 minutes), the
