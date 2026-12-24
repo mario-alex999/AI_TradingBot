@@ -94,6 +94,30 @@ class RiskService:
                          "expires_at": a["expires_at"], "config_version": a["config_version"], "active_config_version": version,
                          "checked_at": now})
 
+    def release_idea_assessments(self, idea_id: str, key_prefix: str, actor: str, reason: str,
+                                 correlation_id: str | None) -> list[str]:
+        """Cancels the live assessments of one trade idea whose idempotency key starts with ``key_prefix`` and returns their
+        ids. Module 07 uses it to release WF08-03's screening assessments (``wf08-03:``) before it makes its own: they only
+        decided whether a person is asked, and while one is live R047 would count it as a second trade. Assessments made for
+        anything else (another approval request, another key) are never touched, so real duplicates stay blocked."""
+        if not idea_id or not key_prefix:
+            return []
+        from sqlalchemy import select
+
+        from aurum.risk.db_models import RiskAssessment
+        now = self.clock()
+        released: list[str] = []
+        with self.repo.serialized() as s:
+            rows = s.execute(select(RiskAssessment).where(
+                RiskAssessment.trade_idea_id == idea_id, RiskAssessment.state == "active",
+                RiskAssessment.idempotency_key.like(key_prefix.replace("%", "") + "%"))).scalars().all()
+            for row in rows:
+                row.state, row.state_changed_at = "cancelled", now
+                self.repo.audit(s, actor, "assessment.cancelled", "risk_assessment", row.assessment_id, {"reason": reason},
+                                correlation_id, at=now)
+                released.append(row.assessment_id)
+        return released
+
     def set_assessment_state(self, assessment_id: str, state: str, actor: str, reason: str | None,
                              correlation_id: str | None) -> dict[str, Any]:
         """``consumed`` (Module 07 took it forward) or ``cancelled`` (frees its reserved risk). One-way only."""

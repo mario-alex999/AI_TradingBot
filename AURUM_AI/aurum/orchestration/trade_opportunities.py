@@ -12,7 +12,10 @@ in the n8n workflow, calculates whether a trade is safe:
 
 Duplicate prevention: the assessment's idempotency key is ``wf08-03:<idea id>:<hash of its price levels>``. Module 06
 returns the stored assessment for a repeated key, and ``pending`` skips ideas that already have one, so an idea is
-assessed once per set of levels; a re-priced idea is assessed again.
+assessed once per set of levels; a re-priced idea is assessed again, unless Module 07 already has an approval request
+for it. From then on Module 07 asks Module 06 itself, and a fresh screening would only be counted by R047 as a second
+trade (it blocked the request's revalidation). Module 07 also releases any live screening of the idea before each of its
+own assessments.
 
 Module 06 stores the assessment and publishes its own ``risk.assessment.*`` event, which is what WF08-04 (human approval
 notification) follows. Nothing here approves, places or executes a trade, and nothing talks to MT5.
@@ -141,7 +144,18 @@ class OpportunityProcessor:
                              .where(RiskAssessment.idempotency_key.in_(keys))).all()
         return {k: {"assessment_id": a, "decision": d} for k, a, d in rows}
 
-    def _view(self, idea: dict[str, Any], assessed: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    def _requests(self, idea_ids: list[str]) -> dict[str, str]:
+        """The status of the newest Module 07 approval request per idea (ideas without one are left out)."""
+        if not idea_ids:
+            return {}
+        from aurum.approvals.db_models import ApprovalRequest as R
+        from aurum.database.connection import session_scope
+        with session_scope(self.engine) as s:
+            rows = s.execute(select(R.idea_id, R.status).where(R.idea_id.in_(idea_ids)).order_by(R.created_at)).all()
+        return {i: st for i, st in rows}
+
+    def _view(self, idea: dict[str, Any], assessed: dict[str, dict[str, Any]],
+              requests: dict[str, str] | None = None) -> dict[str, Any]:
         from aurum.decision import lifecycle
         now = _utc(self.svc.now())
         expires = idea.get("expires_at")
@@ -155,10 +169,16 @@ class OpportunityProcessor:
             reasons.append("The setup has expired.")
         if prior:
             reasons.append(f"Module 06 already assessed this idea ({prior['decision']}).")
+        request = (requests or {}).get(idea["candidate_uid"])
+        if request is not None:
+            # Module 07 owns the idea from here and asks Module 06 itself (revalidation, hand-off). A screening made now
+            # would never reach a person (WF08-04 skips ideas Module 07 has), but while live R047 would count it as a
+            # second trade and block the request.
+            reasons.append(f"Module 07 already has an approval request for this idea ({request}); it re-checks the risk itself.")
         return {"idea_id": idea["candidate_uid"], "exists": True, "symbol": idea.get("symbol"), "direction": idea.get("direction"),
                 "timeframe": idea.get("timeframe"), "strategy": idea.get("template"), "status": idea.get("status"),
                 "active": idea.get("status") in lifecycle.ACTIVE, "expired": expired, "expires_at": _iso(expires),
-                "already_assessed": prior is not None, "assessment_id": prior["assessment_id"] if prior else None,
+                "already_assessed": prior is not None, "approval_status": request, "assessment_id": prior["assessment_id"] if prior else None,
                 "previous_decision": prior["decision"] if prior else None, "assessment_key": key,
                 "ok": not reasons, "reasons": reasons}
 
@@ -181,7 +201,8 @@ class OpportunityProcessor:
         else:
             rows, missing = self.ideas.active(), []
         assessed = self._assessed([assessment_key(r) for r in rows])
-        views = [self._view(r, assessed) for r in rows]
+        requests = self._requests([r["candidate_uid"] for r in rows])
+        views = [self._view(r, assessed, requests) for r in rows]
         items = views if idea_ids else [v for v in views if v["ok"]]
         items += [{"idea_id": i, "exists": False, "ok": False, "reasons": ["Module 05 has no such trade idea."]} for i in missing]
         deferred = items[c.max_ideas_per_run:]
@@ -193,7 +214,7 @@ class OpportunityProcessor:
         idea = self._idea(idea_id)
         if idea is None:
             return {"idea_id": idea_id, "exists": False, "ok": False, "reasons": ["Module 05 has no such trade idea."]}
-        return self._view(idea, self._assessed([assessment_key(idea)]))
+        return self._view(idea, self._assessed([assessment_key(idea)]), self._requests([idea_id]))
 
     # ---- assess one idea ------------------------------------------------------------------------------------------------------
     def assess(self, idea_id: str, *, dry_run: bool = False, execution_id: str | None = None) -> dict[str, Any]:

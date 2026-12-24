@@ -77,14 +77,20 @@ def test_real_module06_block_on_bad_stop(real):
     assert v["risk_decision"] in ("BLOCK", "ERROR") and v["can_approve"] is False
 
 
-def _screen(risk, n, stop="1.09830"):
+def _screen(risk, n, stop="1.09830", key=None):
     """WF08-03's screening assessment of the idea, made before Module 07 sees it. Its parameters differ from Module 07's
-    proposal (here: the stop), as they did live, so R047 treats the two as conflicting."""
+    proposal (here: the stop), as they did live, so R047 treats the two as conflicting. ``key`` gives it another
+    idempotency key (an assessment that is not a screening)."""
     proposal = {"symbol": "EURUSD", "direction": "BUY", "entry": "1.10010", "stop_loss": stop, "take_profit": "1.10510",
                 "strategy": "trend_pullback", "timeframe": "H1", "trade_idea_id": f"idea-{n}", "source": "module_05"}
-    a = risk.assess(proposal, "wf08-03", f"c-{n}", f"wf08-03:idea-{n}:screen")
+    a = risk.assess(proposal, "wf08-03", f"c-{n}", key or f"wf08-03:idea-{n}:screen-{stop}")
     assert a["decision"] in ("PASS", "REVIEW"), (a["decision"], [v["rule_id"] + " " + v["message"] for v in a["rule_violations"] + a.get("errors", [])])
     return a["assessment_id"]
+
+
+def _lapse(risk, h, aid):
+    """Ends the request's own assessment, as its 15-minute validity running out does (without stale market data)."""
+    risk.set_assessment_state(h.view(aid)["risk_assessment_id"], "cancelled", "test", "lapsed", None)
 
 
 def test_screening_assessment_is_released_before_module07_assesses(real):
@@ -100,11 +106,43 @@ def test_screening_assessment_is_released_before_module07_assesses(real):
     assert risk.validate_assessment(screening)["valid"] is False           # risk reserved once, by the request
 
 
-def test_without_release_the_request_would_be_blocked_by_r047(real):
-    """The behaviour the fix removes, kept as a guard: a live screening assessment blocks Module 07's own one."""
+def test_a_screening_is_released_even_without_supersedes(real):
+    """The worker's own Module 05 sync opens requests without ``supersedes``: Module 07 still releases the screening."""
     h, risk, _ = real
     from aurum.approvals.service import SYSTEM
     from m07_harness import idea
-    _screen(risk, 52)
+    screening = _screen(risk, 52)
     v = h.view(h.svc.ingest(idea(52, h.clock), source="event", who=SYSTEM)["approval_id"])
-    assert v["risk_decision"] == "BLOCK"
+    assert v["risk_decision"] in ("PASS", "REVIEW"), v
+    assert risk.validate_assessment(screening)["valid"] is False
+
+
+def test_a_routine_recheck_no_longer_blocks_revalidation(real):
+    """Live bug (22 Dec 2026, GBPUSD approval 6de165cd): Module 05 re-checked the idea while its request was open, WF08-03
+    screened it again, and the screening (never taken forward) was still live at the revalidation 8 minutes later, so R047
+    counted it as a second trade and Module 06 blocked the request. Module 07 now releases it before assessing."""
+    h, risk, _ = real
+    from aurum.approvals.service import SYSTEM
+    from m07_harness import idea
+    aid = h.svc.ingest(idea(53, h.clock), source="event", who=SYSTEM)["approval_id"]
+    _lapse(risk, h, aid)                           # the request's own assessment had expired (15 min), as it had live
+    recheck = _screen(risk, 53, stop="1.09820")
+    new = h.svc.revalidate_risk(aid, h.users["tom"])
+    assert new["risk_decision"] in ("PASS", "REVIEW"), new
+    assert risk.validate_assessment(recheck)["valid"] is False
+    assert h.approve(aid)["status"] == "EXECUTION_PENDING"
+
+
+def test_a_real_duplicate_still_blocks(real):
+    """Only WF08-03 screenings are released. Another live assessment of the same idea (not a screening) is still a second
+    trade, and R047 still blocks the request's revalidation."""
+    h, risk, _ = real
+    from aurum.approvals.service import SYSTEM
+    from m07_harness import idea
+    aid = h.svc.ingest(idea(54, h.clock), source="event", who=SYSTEM)["approval_id"]
+    _lapse(risk, h, aid)
+    other = _screen(risk, 54, key="cli:idea-54:second-trade")
+    new = h.svc.revalidate_risk(aid, h.users["tom"])
+    assert new["risk_decision"] == "BLOCK", new
+    assert risk.validate_assessment(other)["valid"] is True
+    assert risk.release_idea_assessments("idea-54", "wf08-03:", "test", "x", None) == []
