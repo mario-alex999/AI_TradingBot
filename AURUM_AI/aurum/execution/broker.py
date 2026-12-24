@@ -241,6 +241,22 @@ def _side(v: Any) -> str | None:
     return None
 
 
+def _details(details: Any) -> str:
+    """MetaApi's ValidationError names the refused parameters in `details`: keep them readable in the message."""
+    if not details:
+        return ""
+    items = details if isinstance(details, list) else [details]
+    parts = []
+    for d in items[:5]:
+        if isinstance(d, dict):
+            name = d.get("parameter") or d.get("path") or d.get("field")
+            text = d.get("message") or d.get("value") or ""
+            parts.append(f"{name}: {text}" if name else str(text))
+        else:
+            parts.append(str(d))
+    return "; ".join(p for p in parts if p)[:250]
+
+
 class MetaApiBroker:
     """MT5 DEMO account through MetaApi. Reads with GET; the only call that can change the account is :meth:`send`, one
     POST to ``/trade`` that is never retried. The token goes in the ``auth-token`` header only and is never logged."""
@@ -400,7 +416,8 @@ class MetaApiBroker:
             body["openPrice"] = float(instruction.open_price)
             if instruction.expires_at is not None:
                 body["expiration"] = {"type": "ORDER_TIME_SPECIFIED",
-                                      "time": instruction.expires_at.astimezone(UTC).isoformat().replace("+00:00", "Z")}
+                                      "time": instruction.expires_at.astimezone(UTC).isoformat(timespec="milliseconds")
+                                      .replace("+00:00", "Z")}
         if instruction.volume is not None:
             body["volume"] = float(instruction.volume)
         if instruction.stop_loss is not None:
@@ -431,8 +448,11 @@ class MetaApiBroker:
         if resp.status_code in (401, 403):
             raise BrokerUnavailable(f"MetaApi refused the token for trading (HTTP {resp.status_code}). Nothing was sent.")
         if resp.status_code >= 400 or code not in _DONE:
-            raise BrokerRefused(str(data.get("message") or f"HTTP {resp.status_code}")[:300] or "refused", code or None,
-                                data.get("numericCode"), {k: data.get(k) for k in ("numericCode", "stringCode", "message")})
+            details = _details(data.get("details"))
+            message = str(data.get("message") or f"HTTP {resp.status_code}")
+            raise BrokerRefused((message + (f": {details}" if details else ""))[:400] or "refused", code or None,
+                                data.get("numericCode"),
+                                {k: data.get(k) for k in ("numericCode", "stringCode", "error", "message", "details")})
         return TradeResult(outcome=_DONE[code], code=code, message=str(data.get("message") or "")[:300],
                            order_id=str(data.get("orderId") or "") or None, position_id=str(data.get("positionId") or "") or None,
                            raw={k: data.get(k) for k in ("numericCode", "stringCode", "message", "orderId", "positionId")})

@@ -129,8 +129,10 @@ def _parse(v: Any) -> datetime | None:
 
 def client_id_for(execution_request_id: str) -> str:
     """Short, unique and stable: the broker keeps it on the order, deal and position, so an uncertain outcome can be
-    found again. MetaApi allows 26 characters for comment + client id together."""
-    return "AU" + execution_request_id.replace("-", "")[:16].upper()
+    found again. MetaApi requires the `strategyId_positionId_orderId` shape (it answers "Validation failed" to a client
+    id without the underscores) and allows 26 characters for comment + client id together: "AURUM" (5) plus
+    "AU_" + 16 hex + "_1" (21) is exactly 26."""
+    return "AU_" + execution_request_id.replace("-", "")[:16].upper() + "_1"
 
 
 def floor_to_step(volume: Decimal, step: Decimal) -> Decimal:

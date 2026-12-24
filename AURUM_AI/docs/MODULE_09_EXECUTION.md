@@ -9,9 +9,13 @@ It ships **switched off** (`EXECUTION_MODE=off`). Nothing is sent until the owne
 
 > **Testing status.** Module 09 has been tested against a scripted mock broker and against a mock of MetaApi's REST API
 > only. It has **not** yet placed an order on a real MetaApi demo account (dry runs ran against the live account on
-> 2026-12-24). The limit-order request body follows the MetaApi SDK (`ORDER_TYPE_BUY_LIMIT` / `ORDER_TYPE_SELL_LIMIT`
-> with `openPrice` and `expiration`, `ORDER_CANCEL` with `orderId`). Follow the demo validation procedure below before
-> you rely on it.
+> 2026-12-24). The first real demo order (US30 buy limit, 2026-12-24 17:20 UTC) was refused by MetaApi with
+> `Validation failed` before it reached the broker; the most likely cause was the client id, which had no underscores
+> (`AU…`), while MetaApi requires the `strategyId_positionId_orderId` shape. The client id is now `AU_<16 hex>_1`, the
+> expiry time is sent with milliseconds like the SDK, and a refusal now records the `details` MetaApi gives (the
+> parameter it rejected). The limit-order request body follows the MetaApi SDK (`ORDER_TYPE_BUY_LIMIT` /
+> `ORDER_TYPE_SELL_LIMIT` with `openPrice` and `expiration`, `ORDER_CANCEL` with `orderId`). Follow the demo validation
+> procedure below before you rely on it.
 
 ## Where it sits
 
@@ -133,7 +137,11 @@ them. The lines come from Module 07 and Module 09 records; nothing is computed i
 
 ## Duplicates and uncertain outcomes
 
-* Each request has a deterministic broker `clientId` (`AU` + 16 hex characters) and AURUM's magic number `909090`.
+* Each request has a deterministic broker `clientId` (`AU_` + 16 hex characters + `_1`, MetaApi's
+  `strategyId_positionId_orderId` shape; with the comment `AURUM` it uses all 26 allowed characters) and AURUM's magic
+  number `909090`.
+* When MetaApi refuses a request (for example `ValidationError`), the parameters it names in `details` are added to the
+  request's message and kept on the attempt row, so the cause is visible on the dashboard.
 * The request is claimed with a version-checked update under a database advisory lock, so two workers can never both
   send it. Exactly one broker attempt row may exist per request.
 * The broker call is never retried. A timeout or server error after sending makes the request `UNKNOWN`: Module 09
@@ -285,7 +293,8 @@ python -m aurum.cli execution account     # live demo account (login masked)
 when the price is through it without ever sending a market order, expiry, kill switch, take-profit first, cancel by a
 person, partial fills, refused and unanswered cancels, orders expired or vanished at the broker; duplicates, concurrency,
 unknown outcomes, management, reconciliation), `tests/execution/test_metaapi_broker.py` (MetaApi adapter against a mocked
-REST API, including the limit-order, cancel and order-history calls), `tests/execution/test_execution_api.py` (sign-in,
+REST API, including the limit-order, cancel and order-history calls, the client id shape and the `details` of a
+validation refusal), `tests/execution/test_execution_api.py` (sign-in,
 roles, human-only controls, cancel endpoint, no order endpoint), `aurum-frontend/src/test/execution.test.tsx` (dashboard,
 waiting order and Cancel limit order) and `aurum-frontend/src/test/approvals.test.tsx` (the approval dialog says it is a
 limit order).
