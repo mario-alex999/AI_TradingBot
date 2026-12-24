@@ -29,7 +29,7 @@ Tests use SQLite templates, so they need no database server, network, MT5 or rea
 | `test_migration.py` | 3 | The SQL matches the models. Trigger pairs match `states.py`. Additive only. **PostgreSQL** state-machine and append-only enforcement (needs `AURUM_TEST_DATABASE_URL`) |
 | `test_n8n_workflows.py` | 3 | Shipped n8n workflows are inactive, read-only and free of secrets |
 | `test_smoke.py` | 1 | Import and wiring |
-| **Total** | **344** | |
+| **Total** | **349** | |
 
 Concurrency is tested with real threads racing on the same request against one database:
 - two people approving at once (`test_s5_…`): exactly one decision, and one `trade.approved_for_execution` event;
