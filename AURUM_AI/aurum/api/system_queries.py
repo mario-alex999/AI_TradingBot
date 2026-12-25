@@ -134,8 +134,12 @@ class SystemQueries:
         with session_scope(self.engine) as s:
             rows = s.execute(select(T).order_by(T.generated_at.desc()).limit(8)).scalars().all()
             if not rows:
-                return {"status": "idle", "lastResult": "No analysis run stored yet.", "errorCount": 0,
-                        "configuration": {"trigger": "python -m aurum.cli analyze", "enabled": True}}
+                on = bool(getattr(self.settings, "analysis_snapshot_enabled", False))
+                return {"status": "idle", "errorCount": 0,
+                        "lastResult": ("No analysis run stored yet: the worker stores one once candles arrive." if on else
+                                       "No analysis run stored yet, and the worker step is off (ANALYSIS_SNAPSHOT_ENABLED=false)."),
+                        "configuration": {"trigger": "worker step analysis_snapshot" if on else "python -m aurum.cli analyze",
+                                          "enabled": on}}
             last = rows[0]
             logs = [{"timestamp": _iso(r.generated_at), "level": LEVEL.get(STATUS.get(r.status, ""), "info"),
                      "message": f"{r.symbol} {r.timeframe or ''} {r.status}" + (f" · bias {r.bias}" if r.bias else "")} for r in rows]
@@ -275,11 +279,19 @@ class SystemQueries:
     def _strategy(self, now: datetime) -> dict[str, Any]:
         from aurum.decision.repository import DecisionRepository
         latest = DecisionRepository(self.engine).latest_backtest()
+        on = bool(getattr(self.settings, "strategy_evaluation_enabled", False))
+        cfg = {"enabled": on, "trigger": "worker step strategy_evaluation" if on else "python -m aurum.cli decide backtest",
+               "intervalHours": getattr(self.settings, "strategy_evaluation_interval_hours", None),
+               "windowHours": getattr(self.settings, "strategy_evaluation_hours", None)}
         if latest is None:
-            return {"status": "idle", "lastResult": "No backtest has been run yet.", "configuration": {"enabled": True}}
-        m = latest["metrics"]
-        return {"status": "completed", "lastExecution": _iso(latest["run"]["created_at"]), "errorCount": 0, "configuration": {"enabled": True},
-                "lastResult": f"{m['totalTrades']} simulated trades, {m['winRate']}% win rate."}
+            return {"status": "idle", "configuration": cfg,
+                    "lastResult": ("No backtest stored yet: the worker evaluates one instrument per pass." if on else
+                                   "No backtest has been run yet, and the worker step is off (STRATEGY_EVALUATION_ENABLED=false).")}
+        m, run = latest["metrics"], latest["run"]
+        rate = f"{m['winRate']}% win rate" if m.get("winRate") is not None else "no closed trades"
+        return {"status": "completed", "lastExecution": _iso(run["created_at"]), "errorCount": 0, "configuration": cfg,
+                "lastResult": f"{', '.join(run.get('symbols') or [])} {_iso(run.get('from'))[:16] if run.get('from') else ''}"
+                              f" to {_iso(run.get('to'))[:16] if run.get('to') else ''} UTC: {m['totalTrades']} simulated trades, {rate}."}
 
     def _decision(self, now: datetime) -> dict[str, Any]:
         from aurum.decision.repository import DecisionRepository
