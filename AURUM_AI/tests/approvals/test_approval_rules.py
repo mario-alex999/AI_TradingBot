@@ -7,6 +7,8 @@ import pytest
 
 from aurum.approvals.policy import Policy
 from aurum.approvals.service import ApprovalError
+from aurum.auth.service import AuthError
+from m07_harness import PASSWORD
 
 
 def refused(h, aid, who="tom", code="APPROVAL_CHECKS_FAILED", text=None, **over):
@@ -179,6 +181,27 @@ def test_account_scope_hides_other_accounts(h):
     assert h.svc.list_requests(other)["total"] == 0
 
 
+
+def test_two_admins_each_see_only_their_own_account(h):
+    """Two administrators, each limited to their own trading account, as set with ``users set-accounts``."""
+    aid = h.ingest(1)["approval_id"]          # account 1001
+    h.user("ann", "admin")
+    h.user("bea", "admin")
+    assert h.auth.set_account_scope("ann", ["1001"])["account_scope"] == ["1001"]
+    h.auth.set_account_scope("bea", ["2002"])
+    ann, bea = h.auth.login("ann", PASSWORD).principal, h.auth.login("bea", PASSWORD).principal   # old sessions ended
+    assert ann.role.value == "admin" and ann.account_scope == ("1001",) and bea.account_scope == ("2002",)
+    assert h.svc.detail(aid, ann)
+    assert h.svc.list_requests(ann)["total"] == 1 and h.svc.list_requests(bea)["total"] == 0
+    with pytest.raises(ApprovalError) as e:
+        h.svc.detail(aid, bea)
+    assert e.value.status == 404
+    with pytest.raises(AuthError) as e2:
+        h.auth.set_account_scope("bea", ["not-a-login"])
+    assert e2.value.code == "INVALID_ACCOUNT"
+    assert h.auth.set_account_scope("bea", None)["account_scope"] is None    # --all removes the limit
+
+
 def test_handoff_failure_invalidates_and_publishes_nothing(h):
     aid = h.ingest(1)["approval_id"]
     h.risk.warnings = [{"rule_id": "R099", "message": "new warning"}]        # appears only at final validation
@@ -293,3 +316,18 @@ def test_audit_chain_detects_tampering(h):
         c.execute(text("UPDATE approval_audit_logs SET reason = 'edited' WHERE seq = 2"))
     ok, _, err = h.svc.repo.verify_audit()
     assert not ok and "2" in err
+
+
+def test_cli_set_accounts(h, monkeypatch):
+    from typer.testing import CliRunner
+
+    from aurum.approvals import cli
+    monkeypatch.setattr(cli, "_auth", lambda: h.auth)
+    run = CliRunner()
+    r = run.invoke(cli.users_app, ["set-accounts", "alice", "--account", "1001"])
+    assert r.exit_code == 0, r.output
+    assert "1001" in r.output and {u["username"]: u for u in h.auth.list_users()}["alice"]["account_scope"] == ["1001"]
+    assert run.invoke(cli.users_app, ["set-accounts", "alice"]).exit_code == 1                    # needs --account or --all
+    assert run.invoke(cli.users_app, ["set-accounts", "alice", "--all", "--account", "1"]).exit_code == 1
+    assert run.invoke(cli.users_app, ["set-accounts", "alice", "--all"]).exit_code == 0
+    assert {u["username"]: u for u in h.auth.list_users()}["alice"]["account_scope"] is None

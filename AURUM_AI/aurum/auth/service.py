@@ -125,6 +125,20 @@ class AuthService:
             self._revoke_all(s, u.id, "role_changed")       # new permissions apply from the next sign-in
             return _user_row(u)
 
+    def set_account_scope(self, username: str, accounts: list[str] | None) -> dict[str, Any]:
+        """Limits a person to these trading-account logins (``None`` = every account). Their sessions end, so the new
+        limit applies from their next sign-in. Two administrators with their own accounts each get only their own."""
+        scope: list[str] | None = None
+        if accounts is not None:
+            scope = sorted({str(a).strip() for a in accounts if str(a).strip()})
+            if not scope or not all(a.isdigit() for a in scope):
+                raise AuthError(422, "INVALID_ACCOUNT", "Account logins are MT5 account numbers (digits only).")
+        with session_scope(self.engine) as s:
+            u = self._user(s, username)
+            u.account_scope, u.updated_at = scope, self.clock()
+            self._revoke_all(s, u.id, "account_scope_changed")
+            return _user_row(u)
+
     def set_password(self, username: str, password: str) -> None:
         with session_scope(self.engine) as s:
             u = self._user(s, username)

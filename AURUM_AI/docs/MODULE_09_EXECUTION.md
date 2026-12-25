@@ -228,6 +228,12 @@ through Telegram. Telegram messages only inform: you approve in the AURUM dashbo
 
 There is deliberately no endpoint that submits or places an order.
 
+**People limited to some accounts** (`users.account_scope`, e.g. two administrators with their own accounts): they see
+only their accounts' requests and discrepancies (and those with no account), get `404` for another account's request,
+and see `{"connected": true, "hidden": true}` instead of the live execution account when it is not theirs. They may
+set or reset only an `account` kill switch for one of their own logins (`403 ACCOUNT_FORBIDDEN` otherwise). People with
+no scope are unaffected.
+
 ## Events (Module 08 outbox, source `module_09`)
 
 `execution.request.received`, `execution.submitted`, `execution.order.placed`, `execution.order.cancelled`,
@@ -295,6 +301,6 @@ person, partial fills, refused and unanswered cancels, orders expired or vanishe
 unknown outcomes, management, reconciliation), `tests/execution/test_metaapi_broker.py` (MetaApi adapter against a mocked
 REST API, including the limit-order, cancel and order-history calls, the client id shape and the `details` of a
 validation refusal), `tests/execution/test_execution_api.py` (sign-in,
-roles, human-only controls, cancel endpoint, no order endpoint), `aurum-frontend/src/test/execution.test.tsx` (dashboard,
+roles, human-only controls, cancel endpoint, no order endpoint, two administrators each limited to their own account), `aurum-frontend/src/test/execution.test.tsx` (dashboard,
 waiting order and Cancel limit order) and `aurum-frontend/src/test/approvals.test.tsx` (the approval dialog says it is a
 limit order).

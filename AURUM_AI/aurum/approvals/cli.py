@@ -2,6 +2,7 @@
 
 python -m aurum.cli users create alice --role admin          (password asked twice, hidden; never an argument)
 python -m aurum.cli users list | disable NAME | enable NAME | set-role NAME ROLE | reset-password NAME
+python -m aurum.cli users set-accounts NAME --account 12345678 [--account ...] | --all   (which trading accounts they see)
 python -m aurum.cli users token-create n8n --scope events:publish     (token printed once)
 python -m aurum.cli users token-list | token-revoke NAME
 python -m aurum.cli approvals worker [--interval 15]         expiry, Module 05 sync, handoff, outbox, notifications
@@ -96,6 +97,17 @@ def enable(username: str) -> None:
 def set_role(username: str, role: str) -> None:
     _guard(lambda: _auth().set_role(username, role))
     console.print(f"{username} is now {role}.")
+
+
+@users_app.command("set-accounts")
+def set_accounts(username: str,
+                 account: Optional[list[str]] = typer.Option(None, "--account", help="MT5 account login (repeat for more)"),
+                 all_accounts: bool = typer.Option(False, "--all", help="Remove the limit: every account")) -> None:
+    if all_accounts == bool(account):
+        _fail("Give one or more --account logins, or --all.")
+    u = _guard(lambda: _auth().set_account_scope(username, None if all_accounts else list(account or [])))
+    console.print(f"{u['username']} may now use: {', '.join(u.get('account_scope') or []) or 'all accounts'}. "
+                  f"Their sessions are ended.")
 
 
 @users_app.command("reset-password")

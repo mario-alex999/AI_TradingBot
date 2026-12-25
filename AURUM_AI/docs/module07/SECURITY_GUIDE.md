@@ -49,8 +49,12 @@ the workflow.
 | `users:manage` | ✓ | | | | |
 | `events:publish`, `execution:read`, `execution:report` | | | | | ✓ |
 
-**Account scope.** A user can be limited to specific trading accounts. Requests and positions for other accounts are
-hidden from them, and their decisions on those accounts are refused.
+**Account scope.** A user can be limited to specific trading accounts (`users create … --account LOGIN`, or later
+`users set-accounts NAME --account LOGIN` / `--all`; changing it ends their sessions). Requests, positions, Module 09
+execution requests, discrepancies and the live execution account for other accounts are hidden from them, and their
+decisions on those accounts are refused. A person with an account scope may only set or reset an `account` kill switch
+for one of their own accounts, never a global or symbol one, because that would stop the other person's trading. A user
+with no scope sees every account.
 
 ## Other controls
 - **Rate limits.** 30 decisions per minute per user (`429 RATE_LIMITED`).
