@@ -177,13 +177,18 @@ class Operations:
         with session_scope(self.engine) as s:
             candle = utc(s.execute(select(func.max(C.ts_utc)).where(C.is_complete.is_(True))).scalar())
             tick = utc(s.execute(select(func.max(T.ts_utc)).where(T.ts_utc <= now + timedelta(minutes=5))).scalar())
-            failed = s.execute(select(func.count()).select_from(L).where(L.status == "failed",
-                                                                         L.started_at >= now - timedelta(hours=24))).scalar_one()
+            failures = s.execute(select(L).where(L.status == "failed", L.started_at >= now - timedelta(hours=24))
+                                 .limit(500)).scalars().all()
+            from aurum.monitoring.collection_recovery import latest_successes, unrecovered
+            open_failures = unrecovered(failures, latest_successes(s, now - timedelta(hours=24))) if failures else []
             symbols = s.execute(select(func.count(func.distinct(C.instrument_id))).where(
                 C.ts_utc >= now - timedelta(days=3))).scalar_one()
+        failed, still = len(failures), len(open_failures)
         facts = (f"Newest closed candle {_ago(candle, now)}, newest price {_ago(tick, now)}; {symbols} instrument(s) with "
-                 f"candles in the last 3 days; {failed} failed collection step(s) in 24 h.")
-        extra = {"last_candle_at": candle, "last_tick_at": tick, "failed_24h": int(failed), "instruments": int(symbols)}
+                 f"candles in the last 3 days; {failed} failed collection step(s) in 24 h"
+                 + (f", {failed - still} of them recovered since." if failed else "."))
+        extra = {"last_candle_at": candle, "last_tick_at": tick, "failed_24h": failed, "unrecovered_24h": still,
+                 "instruments": int(symbols)}
         if candle is None and tick is None:
             return result("module_01", UNKNOWN, "No market data has been stored yet.", None, **extra)
         last = max(t for t in (candle, tick) if t)
@@ -193,7 +198,7 @@ class Operations:
         if stale_min > 60:
             return result("module_01", UNAVAILABLE, "No price or candle stored for over an hour while the market is open. "
                           + facts, last, **extra)
-        if stale_min > 15 or failed:
+        if stale_min > 15 or still:          # a failure the next collection made good does not degrade the module
             return result("module_01", DEGRADED, ("Prices are stale. " if stale_min > 15 else "") + facts, last, **extra)
         return result("module_01", HEALTHY, facts, last, **extra)
 

@@ -52,6 +52,12 @@ Module 09 (execution, DEMO only) has its own tests in `tests/execution/`: the en
 real Module 07 service and a scripted mock broker, the MetaApi trade adapter against a mocked REST API, and the HTTP
 API (roles, human-only controls, no endpoint that places an order). See [MODULE_09_EXECUTION.md](MODULE_09_EXECUTION.md).
 
+`tests/test_collection_recovery.py` covers the collection alerts that clear themselves: a candle save is retried once
+when the database connection drops (and other errors are not retried), a failed step that later succeeded shows as
+recovered in the notifications and does not degrade Module 01 in Module 10, `/health` says `market_closed` on a market
+holiday, and the hosted MetaApi feed reads the deal history at most every 5 minutes and checks a closed instrument's
+candles every 15 minutes.
+
 Module 10 (Intelligence & Observability Centre) has its tests in `tests/monitoring/`: the metric formulas, tracing of
 trades on the real Module 07 service and Module 09 engine, environment and currency separation, a check that a full
 monitoring pass changes nothing in Modules 01 to 09, health checks, the alert and incident lifecycle, and the API

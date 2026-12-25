@@ -246,8 +246,10 @@ class MarketQueries:
         return {"items": items, "total": total, "page": page, "pageSize": page_size}
 
     # ------------------------------------------------------------------ feed state for /health
-    def feed_state(self, interval_s: int, now: datetime | None = None) -> dict[str, str]:
-        """MT5 feed and collection status inferred from what was stored, and how recently."""
+    def feed_state(self, interval_s: int, now: datetime | None = None, market_open: bool | None = None) -> dict[str, str]:
+        """MT5 feed and collection status inferred from what was stored, and how recently. When the caller says the
+        market is closed (weekend or market holiday), prices that stopped arriving read ``market_closed`` rather than
+        ``disconnected``: the broker simply sends none."""
         now = now or datetime.now(timezone.utc)
         last_tick = self.latest_tick_time()
         with session_scope(self.engine) as s:
@@ -257,6 +259,8 @@ class MarketQueries:
                 DataCollectionLog.event == "run", DataCollectionLog.finished_at.is_(None),
                 DataCollectionLog.started_at >= now - timedelta(minutes=15)))).scalar_one()
         mt5 = "unknown" if last_tick is None else ("connected" if (now - last_tick).total_seconds() <= LIVE_TICK_SECONDS else "disconnected")
+        if mt5 == "disconnected" and market_open is False:
+            mt5 = "market_closed"
         if running:
             collection = "collecting"
         elif last_run is None:

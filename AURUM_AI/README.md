@@ -153,6 +153,11 @@ python -m aurum.cli collect --symbol EURUSD --timeframe M15
 * First run downloads `HISTORICAL_CANDLE_COUNT` (500) candles per series; later runs are **incremental**
   (only new candles plus a 5-candle overlap). `--full` re-downloads the full count.
 * `--loop` repeats every `COLLECTION_INTERVAL_SECONDS` until Ctrl+C.
+* When the database connection drops while a series is being saved (seen on the PC with a hosted database:
+  `server closed the connection unexpectedly`), that series is tried again on a new connection after
+  `COLLECTION_DB_RETRY_DELAY_SECONDS` (2 s), up to `COLLECTION_DB_RETRIES` times (1). Only if the retry fails too is
+  the step logged as failed. A save that needed a retry is logged as success with "saved after 1 database reconnect".
+  Candle writes are upserts, so a retry never stores a candle twice. `COLLECTION_DB_RETRIES=0` turns this off.
 * `python -m aurum.cli specs` shows instrument specifications.
 
 ### Run continuously, including after a restart

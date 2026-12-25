@@ -7,7 +7,7 @@ read MetaApi's current price (GET only, at most once every `METAAPI_LIVE_QUOTE_S
 
 | Endpoint | Returns |
 | --- | --- |
-| `GET /health` | Database state, `environment: "demo"`, `mt5` (connected when an MT5 tick was stored in the last 2 min; backup prices do not count), `collection` (connected / collecting / warning when runs are late / failed), `capabilities` |
+| `GET /health` | Database state, `environment: "demo"`, `mt5` (connected when an MT5 tick was stored in the last 2 min; backup prices do not count; `market_closed` instead of `disconnected` when prices stopped because the market is closed: the weekend from Friday 22:00 to Sunday 22:00 UTC or a market holiday from `MONITORING_MARKET_HOLIDAYS`, the same calendar Module 10 uses; the dashboard shows "Market closed"), `collection` (connected / collecting / warning when runs are late / failed), `capabilities` |
 | `GET /market/instruments` | Configured instruments with frontend asset classes (`metal` → commodities, `index` → indices) |
 | `GET /market/quotes?symbols=` | Latest stored tick per instrument, or the live MetaApi price when that is newer; day range from today's M5 candles; change vs the previous completed D1 close; `status: open` while ticks are fresh (2 min for MT5, 20 min for backup prices); `source: mt5 \| backup` |
 | `GET /market/backup-prices` | The cloud backup price feed (Twelve Data): set up or not, and per instrument whether its price comes from MT5 or the backup now, last fetch, outcome and error. Never shows the key. See [BACKUP_PRICES.md](BACKUP_PRICES.md) |

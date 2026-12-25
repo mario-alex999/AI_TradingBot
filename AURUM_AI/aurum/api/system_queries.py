@@ -22,6 +22,9 @@ log = logging.getLogger(__name__)
 STATUS = {"success": "completed", "ok": "completed", "completed": "completed", "partial": "warning",
           "insufficient_data": "warning", "no_data": "warning", "warning": "warning", "skipped": "warning",
           "failed": "failed", "error": "failed", "running": "running"}
+# Data-quality findings about a collection that did not happen (not about bad prices): they are over once a later
+# collection of the same instrument succeeds.
+RECOVERABLE_ISSUES = ("no_data", "instrument_unavailable")
 LEVEL = {"completed": "info", "running": "info", "warning": "warning", "failed": "error"}
 
 
@@ -311,10 +314,11 @@ class SystemQueries:
         now = now or datetime.now(timezone.utc)
         out: list[dict[str, Any]] = []
 
-        def add(key: str, category: str, severity: str, title: str, message: str, at: datetime | None) -> None:
+        def add(key: str, category: str, severity: str, title: str, message: str, at: datetime | None,
+                read: bool = False) -> None:
             nid = hashlib.sha1(f"{category}|{key}".encode()).hexdigest()[:16]
             out.append({"id": nid, "category": category, "severity": severity, "title": title, "message": message,
-                        "timestamp": _iso(at or now), "read": False})
+                        "timestamp": _iso(at or now), "read": read})
 
         for fn in (self._n_feed, self._n_collection, self._n_quality, self._n_cot, self._n_risk, self._n_decision):
             try:
@@ -346,30 +350,54 @@ class SystemQueries:
     def _n_feed(self, add, now: datetime) -> None:
         mq = MarketQueries(self.engine)
         last = mq.latest_tick_time()
-        if last is not None and mq.feed_state(self.settings.collection_interval_seconds, now)["mt5"] == "disconnected":
+        from aurum.monitoring.operations import market_holidays, market_open
+        is_open = market_open(now, market_holidays(self.settings))
+        if last is not None and mq.feed_state(self.settings.collection_interval_seconds, now, is_open)["mt5"] == "disconnected":
             age = int((now - last).total_seconds() // 60)
             add(f"stale-{_iso(last)}", "mt5_disconnection", "critical", "MT5 quotes are not updating",
                 f"The latest stored tick is {age} min old. Check the MT5 terminal and the stream-ticks process.", last)
 
     def _n_collection(self, add, now: datetime) -> None:
+        """Failed collection steps of the last 7 days. One the same step has since done successfully (the next
+        collection fetched the prices again) is shown as recovered and already read, so it no longer counts as unread."""
         from aurum.database.models import DataCollectionLog as L
+        from aurum.monitoring.collection_recovery import latest_successes, recovered_at
         with session_scope(self.engine) as s:
             rows = s.execute(select(L).where(L.status == "failed", L.started_at >= now - timedelta(days=7))
                              .order_by(L.started_at.desc()).limit(20)).scalars().all()
+            ok = latest_successes(s, now - timedelta(days=7)) if rows else {}
             for r in rows:
                 what = " ".join(x for x in (r.symbol, r.timeframe) if x) or r.event
-                add(f"log-{r.id}", "collection_failure", "warning", f"Collection failed for {what}",
-                    r.message or f"{r.event} collection failed.", r.started_at)
+                back = recovered_at(r.event, r.symbol, r.timeframe, r.started_at, ok)
+                if back is not None:
+                    add(f"log-{r.id}", "collection_failure", "info", f"Collection recovered for {what}",
+                        f"Failed at {_iso(r.started_at)[11:16]} UTC ({r.message or 'collection failed'}). It has succeeded "
+                        f"since (latest {_iso(back)[11:16]} UTC), and the next collection fetched the missing prices.",
+                        r.started_at, read=True)
+                else:
+                    add(f"log-{r.id}", "collection_failure", "warning", f"Collection failed for {what}",
+                        r.message or f"{r.event} collection failed.", r.started_at)
 
     def _n_quality(self, add, now: datetime) -> None:
+        """Unresolved data-quality errors. A "no data" or "instrument unavailable" finding about an instrument whose
+        candles have been collected successfully since is shown as recovered and already read."""
         from aurum.database.models import DataQualityIssue as Q
+        from aurum.monitoring.collection_recovery import latest_successes, symbol_recovered_at
         with session_scope(self.engine) as s:
             rows = s.execute(select(Q).where(Q.resolved.is_(False), Q.severity == "error")
                              .order_by(Q.last_seen_at.desc()).limit(20)).scalars().all()
+            ok = latest_successes(s, now - timedelta(days=7)) if rows else {}
             for r in rows:
                 what = " ".join(x for x in (r.symbol, r.timeframe) if x)
-                add(f"dq-{r.fingerprint}", "invalid_market_data", "warning",
-                    f"{r.issue_type.replace('_', ' ').capitalize()}{' · ' + what if what else ''}",
+                label = f"{r.issue_type.replace('_', ' ').capitalize()}{' · ' + what if what else ''}"
+                back = (symbol_recovered_at(r.symbol, r.timeframe, r.last_seen_at, ok)
+                        if r.issue_type in RECOVERABLE_ISSUES else None)
+                if back is not None:
+                    add(f"dq-{r.fingerprint}", "invalid_market_data", "info", f"Recovered: {label}",
+                        f"Last seen {_iso(r.last_seen_at)}; candles have been collected successfully since "
+                        f"(latest {_iso(back)}).", r.last_seen_at, read=True)
+                    continue
+                add(f"dq-{r.fingerprint}", "invalid_market_data", "warning", label,
                     f"Seen {r.occurrences}× since {_iso(r.first_seen_at)}; the affected rows are excluded from analysis.",
                     r.last_seen_at)
 

@@ -5,7 +5,9 @@ when MARKET_DATA_BACKEND=metaapi, METAAPI_TOKEN and METAAPI_ACCOUNT_ID are set a
 
 1. connects (account lookup, DEMO check) - a non-DEMO account stops the pass before anything is read or stored;
 2. stores the latest bid/ask of every enabled instrument (``source = "mt5"``: these are the broker's own prices);
-3. mirrors the account: a balance/equity snapshot, the deal history and pending orders (as ``sync-account`` does);
+3. mirrors the account: a balance/equity snapshot on every pass; the deal history and pending orders (as
+   ``sync-account`` does) at most every METAAPI_HISTORY_SYNC_SECONDS (default 300), because reading the history once a
+   minute runs into MetaApi's rate limit (429);
 4. runs the normal Module 01 collection (specs, candles, validation, storage) for each instrument that has a new
    complete M5 candle due, without the parquet snapshots, because the hosted API's disk is read-only. Instruments whose
    last candle collection failed go last, then the ones with the oldest candles go first, so one instrument that
@@ -14,7 +16,8 @@ when MARKET_DATA_BACKEND=metaapi, METAAPI_TOKEN and METAAPI_ACCOUNT_ID are set a
    market-data servers sometimes hang on one request and answer the next at once); after that the rest of that
    instrument's timeframes wait for the next pass. The pass stops starting new instruments after METAAPI_FEED_BUDGET_SECONDS, so the worker tick (60 s limit on
    the hosted API) always finishes; the rest are collected on the next ticks. The first download of
-   HISTORICAL_CANDLE_COUNT candles is therefore spread over a few ticks.
+   HISTORICAL_CANDLE_COUNT candles is therefore spread over a few ticks. An instrument with no new M5 candle for an
+   hour (closed for the weekend or a holiday) is checked only every METAAPI_IDLE_CANDLE_CHECK_MINUTES (default 15).
 
 Standby (METAAPI_FEED_STANDBY_SECONDS, default 180): while the Windows PC collector is running, the feed stays out of
 its way. When the PC stored a price within that many seconds, the pass skips prices and the account mirror (the PC
@@ -108,14 +111,54 @@ class BrokerFeed:
                 .where(DataCollectionLog.event == "candles")).all()
         return {sym for sym, status in rows if status == "failed"}
 
+    def _last_candle_attempt(self, symbols: list[str]) -> dict[str, datetime]:
+        """When each symbol's candles were last collected (any writer, any outcome)."""
+        if not symbols:
+            return {}
+        with session_scope(self.engine) as s:
+            rows = s.execute(select(DataCollectionLog.symbol, func.max(DataCollectionLog.started_at))
+                             .where(DataCollectionLog.event == "candles", DataCollectionLog.symbol.in_(symbols))
+                             .group_by(DataCollectionLog.symbol)).all()
+        return {sym: _utc(at) for sym, at in rows}
+
     def _candles_due(self, instruments: list[Any], now: datetime, force: bool) -> list[Any]:
         """Instruments with a newer complete M5 candle than the stored one (all of them when forced): the ones whose
-        last collection failed go last, otherwise the oldest stored candles go first."""
+        last collection failed go last, otherwise the oldest stored candles go first.
+
+        An instrument with no new candle for an hour is most likely closed (weekend, holiday, the gap between sessions):
+        it is checked again only every METAAPI_IDLE_CANDLE_CHECK_MINUTES, instead of on every pass, so MetaApi is not
+        asked for the same unchanged history once a minute."""
         far_past = datetime(1970, 1, 1, tzinfo=timezone.utc)
         last = {i.symbol: self._last_m5(i) for i in instruments}
         due = [i for i in instruments if force or last[i.symbol] is None or last[i.symbol] + timedelta(minutes=10) <= now]
+        idle = float(getattr(self.settings, "metaapi_idle_candle_check_minutes", 0) or 0)
+        if idle > 0 and not force:
+            quiet = [i.symbol for i in due if last[i.symbol] is not None and last[i.symbol] + timedelta(hours=1) <= now]
+            tried = self._last_candle_attempt(quiet)
+            due = [i for i in due if not (i.symbol in tried and tried[i.symbol] + timedelta(minutes=idle) > now)]
         failed = self._last_failed([i.symbol for i in due])
         return sorted(due, key=lambda i: (i.symbol in failed, last[i.symbol] or far_past))
+
+    HISTORY_EVENT = "account_history"
+
+    def _history_due(self, now: datetime) -> bool:
+        """The deal history and pending orders are read at most every METAAPI_HISTORY_SYNC_SECONDS (the balance and
+        equity snapshot on every pass). A read that failed also waits the full interval, so a MetaApi rate limit (429)
+        is not hit again a minute later."""
+        every = float(getattr(self.settings, "metaapi_history_sync_seconds", 0) or 0)
+        if every <= 0:
+            return True
+        with session_scope(self.engine) as s:
+            last = _utc(s.execute(select(func.max(DataCollectionLog.started_at))
+                                  .where(DataCollectionLog.event == self.HISTORY_EVENT)).scalar())
+        return last is None or last + timedelta(seconds=every) <= now
+
+    def _mark_history(self, run_id: str, now: datetime, status: str, message: str | None) -> None:
+        try:
+            self.repo.log_collection(run_id=run_id, event=self.HISTORY_EVENT, status=status, started_at=now,
+                                     finished_at=self.clock(), message=message)
+        except Exception:  # noqa: BLE001 - the marker only spaces out the reads; the pass carries on without it
+            log.warning("Could not record the account history read time", exc_info=True)
 
     def run(self, force_candles: bool = False) -> dict[str, Any]:
         if not enabled(self.settings):
@@ -158,11 +201,16 @@ class BrokerFeed:
                         ticks += 1
                 out["ticks"] = ticks
                 if pc_age is None:
+                    history = self._history_due(now)
                     try:
                         out["account"] = AccountRecorder(self.engine).sync(
-                            gw, lookback_days=self.settings.metaapi_account_lookback_days, now=now)
+                            gw, lookback_days=self.settings.metaapi_account_lookback_days, now=now, history=history)
+                        if history:
+                            self._mark_history(run_id, now, "success", None)
                     except (MT5Error, ValueError) as exc:
                         out["account"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+                        if history:
+                            self._mark_history(run_id, now, "skipped", out["account"]["error"])
                 if due:
                     from aurum.services.market_data_service import MarketDataService
                     cc = gw.verify_clock(instruments, now_utc=now)
