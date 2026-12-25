@@ -125,7 +125,7 @@ flowchart LR
 ```
 - **Concurrency.** Every status change is a conditional `UPDATE … WHERE version = :v AND status = :s`. A lost race returns
   `409 CONCURRENT_CHANGE`. Writes are serialised with a process lock and a PostgreSQL advisory lock. Partial unique
-  indexes allow only one active request per idea, one final decision per request and one active management request per
+  indexes allow only one active request per idea and trading account, one final decision per request and one active management request per
   position.
 - **Idempotency.** Decisions carry `clientRequestId`, inbound events and execution results carry `eventId`, and outbox
   rows carry a unique `idempotency_key`. A retry returns the original result instead of acting twice.

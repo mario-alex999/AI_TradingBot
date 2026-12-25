@@ -240,7 +240,7 @@ See [MODULE_06_RISK_FORMULAS.md](MODULE_06_RISK_FORMULAS.md).
 | Data (3) | R001 account data, R002 instrument spec, R003 risk calculation |
 | Trade (11) | R010 stop required, R011 stop side, R012 take-profit, R013 price precision, R014 minimum stop distance, R015 stop vs ATR (warning), R016 minimum R:R, R017 risk per trade, R018 minimum lot within budget, R019 requested volume, R020 volume cap (warning) |
 | Account (8) | R030/R031/R032 daily/weekly/monthly loss, R033 drawdown, R034 period-start certainty (warning), R035 consecutive losses, R036 trades per day, R037 margin |
-| Portfolio (8) | R040 open positions, R041 total open risk, R042 per symbol, R043 per asset class, R044 correlated exposure, R045 correlation reliability (warning), R046 same direction (warning), R047 duplicate idea |
+| Portfolio (8) | R040 open positions, R041 total open risk, R042 per symbol, R043 per asset class, R044 correlated exposure, R045 correlation reliability (warning), R046 same direction (warning), R047 duplicate idea (one live assessment per idea per MT5 account) |
 | Market (7) | R050 market open, R051 quote freshness, R052 spread, R053 economic events, R054 volatility, R055 session/weekday, R056 data quality (warning) |
 | Protection (1) | R060 risk locks |
 | Context (2) | R070 COT, R071 AI confidence (informational; they never change a decision) |

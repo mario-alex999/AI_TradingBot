@@ -171,6 +171,7 @@ class Module06Check:
 class ExecutionService:
     def __init__(self, engine: Engine, settings: Any, *, approvals: Callable[[], Any] | None = None,
                  risk: Any = None, broker_factory: Callable[[], BrokerAdapter] | None = None,
+                 extra_broker_factories: list[Callable[[], BrokerAdapter]] | None = None,
                  symbol_map: dict[str, str] | None = None, clock: Callable[[], datetime] | None = None,
                  timer: Callable[[], float] = time.monotonic):
         self.engine, self.settings = engine, settings
@@ -196,6 +197,7 @@ class ExecutionService:
             risk = Module06Check(_risk)
         self.risk = risk
         self._broker_factory = broker_factory
+        self._extra_broker_factories = extra_broker_factories
         self._symbol_map = symbol_map
         self.principal = service_principal()
 
@@ -235,6 +237,40 @@ class ExecutionService:
             return self._broker_factory()
         from aurum.execution.broker import MetaApiBroker
         return MetaApiBroker.from_settings(self.settings)
+
+    def broker_factories(self) -> list[Callable[[], BrokerAdapter]]:
+        """The main account first, then one per METAAPI_EXTRA_ACCOUNT_IDS account (e.g. a second administrator's own
+        DEMO account, possibly under its own MetaApi token). A request is only ever sent through the connection whose
+        account login is the request's own approved account."""
+        extra = self._extra_broker_factories
+        if extra is None:
+            extra = []
+            if self._broker_factory is None:
+                from aurum.config import metaapi_extra_account_ids, settings_for_metaapi_account
+                from aurum.execution.broker import MetaApiBroker
+                for acc in metaapi_extra_account_ids(self.settings):
+                    extra.append(lambda acc=acc: MetaApiBroker.from_settings(settings_for_metaapi_account(self.settings, acc)))
+        return [self.broker, *extra]
+
+    def _connect_all(self) -> tuple[list[tuple[BrokerAdapter, AccountInfo] | None], list[str]]:
+        """Connects every configured account, in broker_factories() order: (broker, account), or None for one that did
+        not answer (its error is in the second list)."""
+        live: list[tuple[BrokerAdapter, AccountInfo] | None] = []
+        errors: list[str] = []
+        for factory in self.broker_factories():
+            b = None
+            try:
+                b = factory()
+                live.append((b, b.connect()))
+            except BrokerError as exc:
+                live.append(None)
+                errors.append(str(exc))
+                if b is not None:
+                    try:
+                        b.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+        return live, errors
 
     def schema_ready(self) -> bool:
         try:
@@ -435,32 +471,51 @@ class ExecutionService:
             open_ids = []                          # nothing new is checked or sent while off
         if not open_ids and not flight_ids and not resting_ids and not (tracked and self.mode == "demo"):
             return {**out, "checked": 0}
-        broker: BrokerAdapter | None = None
-        account: AccountInfo | None = None
-        broker_error: str | None = None
-        try:
-            broker = self.broker()
-            account = broker.connect()
-        except BrokerError as exc:
-            broker_error = str(exc)
+        slots, errors = self._connect_all()
+        broker_error = "; ".join(errors) or None
+        single = len(slots) == 1                   # the usual set-up: exactly the behaviour before extra accounts
+        main = slots[0]
+        live = [x for x in slots if x is not None]
+        by_login = {a.login: (b, a) for b, a in live}
+        with self.read() as s:
+            logins = dict(s.execute(select(ExecutionRequest.execution_request_id, ExecutionRequest.account_login).where(
+                ExecutionRequest.execution_request_id.in_(open_ids + flight_ids + resting_ids))).all())
+
+        def route(rid: str) -> tuple[BrokerAdapter, AccountInfo] | None:
+            """Only the connection to the request's own account; a request with no account uses the main one."""
+            login = logins.get(rid)
+            if single or login is None:
+                return main                        # one account: its own checks refuse a request for another account
+            return by_login.get(login)             # None: that account's connection is down, so the request waits
         results: dict[str, str] = {}
         try:
             for rid in flight_ids:
-                if broker is not None and account is not None:
-                    results[rid] = self.reconcile_request(rid, broker)
+                r = route(rid)
+                if r is not None:
+                    results[rid] = self.reconcile_request(rid, r[0])
             for rid in resting_ids:                # resting limit orders: filled? still wanted? (any mode: may cancel)
-                if broker is not None and account is not None:
-                    results[rid] = self.watch_order(rid, broker, account)
+                r = route(rid)
+                if r is not None:
+                    results[rid] = self.watch_order(rid, r[0], r[1])
             for rid in open_ids:
                 if self.timer() - start > budget:
                     results[rid] = "deferred (time budget)"
                     continue
-                results[rid] = self.process(rid, broker if account is not None else None, account, broker_error)
-            if broker is not None and account is not None and self.mode == "demo":
-                out["positions"] = self.sync_positions(broker, account)
+                r = route(rid)
+                err = broker_error if r is None else None
+                if r is None and not single and logins.get(rid):
+                    err = f"account {logins[rid]} is not connected" + (f" ({broker_error})" if broker_error else "")
+                results[rid] = self.process(rid, r[0] if r else None, r[1] if r else None, err)
+            if self.mode == "demo":
+                for b, a in live:
+                    if single:
+                        out["positions"] = self.sync_positions(b, a)
+                    else:                          # each account compares only its own positions
+                        out.setdefault("positions_by_account", {})[f"…{a.login[-3:]}"] = self.sync_positions(
+                            b, a, only_login=a.login, include_unassigned=(b, a) == main)
         finally:
-            if broker is not None:
-                broker.close()
+            for b, _ in live:
+                b.close()
         out.update({"checked": len(results), "results": results})
         if broker_error:
             out["broker"] = broker_error[:300]
@@ -1143,6 +1198,8 @@ class ExecutionService:
         if not ids:
             return {}
         out: dict[str, str] = {}
+        if len(self.broker_factories()) > 1:
+            return self._sweep_each_account(ids)
         broker = None
         try:
             broker = self.broker()
@@ -1157,6 +1214,31 @@ class ExecutionService:
                     broker.close()
                 except Exception:  # noqa: BLE001
                     pass
+        return out
+
+    def _sweep_each_account(self, ids: list[str]) -> dict[str, str]:
+        """sweep_orders with several accounts: each resting order is looked at only on its own account's connection."""
+        out: dict[str, str] = {}
+        slots: list[tuple[BrokerAdapter, AccountInfo] | None] = []
+        try:
+            slots, _ = self._connect_all()
+            by_login = {x[1].login: x for x in slots if x is not None}
+            with self.read() as s:
+                logins = dict(s.execute(select(ExecutionRequest.execution_request_id, ExecutionRequest.account_login)
+                                        .where(ExecutionRequest.execution_request_id.in_(ids))).all())
+            for rid in ids:
+                r = by_login.get(logins.get(rid)) if logins.get(rid) else slots[0]
+                if r is not None:
+                    out[rid] = self.watch_order(rid, r[0], r[1])
+        except Exception as exc:  # noqa: BLE001 - the next worker pass tries again
+            log.warning("Resting order sweep failed", extra={"error": str(exc)[:200]})
+        finally:
+            for x in slots:
+                if x is not None:
+                    try:
+                        x[0].close()
+                    except Exception:  # noqa: BLE001
+                        pass
         return out
 
     # ---- reconciliation of uncertain outcomes --------------------------------------------------------------------------------
@@ -1261,12 +1343,19 @@ class ExecutionService:
         return self.request_detail(rid)
 
     # ---- positions and discrepancies -----------------------------------------------------------------------------------------
-    def sync_positions(self, broker: BrokerAdapter, account: AccountInfo) -> dict[str, Any]:
+    def sync_positions(self, broker: BrokerAdapter, account: AccountInfo, only_login: str | None = None,
+                       include_unassigned: bool = True) -> dict[str, Any]:
         """Keeps Module 07's record of the positions Module 09 opened current, and compares the account with AURUM's
-        records. Read-only towards the broker: a discrepancy is recorded and escalated, never traded away."""
+        records. Read-only towards the broker: a discrepancy is recorded and escalated, never traded away.
+        ``only_login`` (several accounts): only the positions opened on that account (plus, on the main account,
+        records with no account), so one account's positions are never reported missing from another."""
         positions = {p.position_id: p for p in broker.positions()}
         with self.read() as s:
-            tracked = list(s.execute(select(ExecutionRequest).where(ExecutionRequest.position_open.is_(True))).scalars())
+            q = select(ExecutionRequest).where(ExecutionRequest.position_open.is_(True))
+            if only_login is not None:
+                cond = ExecutionRequest.account_login == only_login
+                q = q.where(or_(cond, ExecutionRequest.account_login.is_(None)) if include_unassigned else cond)
+            tracked = list(s.execute(q).scalars())
             known = set(s.execute(select(ExecutionRequest.position_id).where(ExecutionRequest.position_id.is_not(None))).scalars())
             known_cids = set(s.execute(select(ExecutionRequest.client_id)).scalars())
         updated = closed = 0
@@ -1486,12 +1575,29 @@ class ExecutionService:
         person limited to other accounts is told the execution account is not theirs instead of seeing it."""
         if self.mode == "off" and self._broker_factory is None:
             return {"connected": False, "detail": "Execution is switched off (EXECUTION_MODE=off)."}
+        factories = self.broker_factories()
+        if who is not None and getattr(who, "account_scope", None) is not None and len(factories) > 1:
+            last: dict[str, Any] = {"connected": False, "hidden": True,
+                                    "detail": "None of the execution accounts is one of your trading accounts."}
+            for f in factories:                    # the first execution account this person may see: their own
+                view = self._account_view(f, who)
+                if view.get("connected"):
+                    return view
+                if not view.get("hidden"):
+                    last = {**view, "hidden": True}  # unreachable: it may be theirs, so say why without showing others
+            return last
+        return self._account_view(factories[0], who)
+
+    def _account_view(self, factory: Callable[[], BrokerAdapter], who: Any) -> dict[str, Any]:
         try:
-            b = self.broker()
+            b = factory()
         except BrokerError as exc:
             return {"connected": False, "detail": str(exc)[:300]}
         try:
             a = b.connect()
+            if who is not None and not who.may_access_account(a.login):
+                return {"connected": False, "hidden": True,
+                        "detail": "The execution account is not one of your trading accounts, so it is not shown."}
             positions = b.positions()
             orders = b.orders()
         except BrokerError as exc:
@@ -1499,9 +1605,6 @@ class ExecutionService:
         finally:
             b.close()
         login = a.login
-        if who is not None and not who.may_access_account(login):
-            return {"connected": True, "hidden": True,
-                    "detail": "The execution account is not one of your trading accounts, so it is not shown."}
         masked = ("•" * max(0, len(login) - 3)) + login[-3:] if login else ""
         return jsonable({"connected": True, "broker": a.broker, "server": a.server, "account": masked,
                          "allowed": login in self.allowed_logins(), "environment": a.environment, "currency": a.currency,

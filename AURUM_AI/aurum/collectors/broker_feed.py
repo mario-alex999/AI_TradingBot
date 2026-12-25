@@ -28,6 +28,11 @@ keyed by instrument and time (a second copy is ignored), candles are upserted pe
 account, so the values are the same. The feed's own rows carry a ``feed-`` run id, so it never mistakes them for the
 PC's. 0 turns standby off (the feed always runs).
 
+More accounts (METAAPI_EXTRA_ACCOUNT_IDS, e.g. a second administrator's own DEMO account): after the main pass, each
+one's account is mirrored the same way (balance/equity every pass, history on the same cadence), on its own MetaApi
+connection, also while the PC is running (the PC mirrors only its own account). Prices and candles come from the main
+account only. One account failing does not stop the others.
+
 It reads only. It cannot place, change or close a trade: the MetaApi gateway sends GET requests on an allowlist of read
 paths and nothing else.
 """
@@ -141,7 +146,7 @@ class BrokerFeed:
 
     HISTORY_EVENT = "account_history"
 
-    def _history_due(self, now: datetime) -> bool:
+    def _history_due(self, now: datetime, which: str = "") -> bool:
         """The deal history and pending orders are read at most every METAAPI_HISTORY_SYNC_SECONDS (the balance and
         equity snapshot on every pass). A read that failed also waits the full interval, so a MetaApi rate limit (429)
         is not hit again a minute later."""
@@ -150,12 +155,12 @@ class BrokerFeed:
             return True
         with session_scope(self.engine) as s:
             last = _utc(s.execute(select(func.max(DataCollectionLog.started_at))
-                                  .where(DataCollectionLog.event == self.HISTORY_EVENT)).scalar())
+                                  .where(DataCollectionLog.event == self.HISTORY_EVENT + (f"_{which}" if which else ""))).scalar())
         return last is None or last + timedelta(seconds=every) <= now
 
-    def _mark_history(self, run_id: str, now: datetime, status: str, message: str | None) -> None:
+    def _mark_history(self, run_id: str, now: datetime, status: str, message: str | None, which: str = "") -> None:
         try:
-            self.repo.log_collection(run_id=run_id, event=self.HISTORY_EVENT, status=status, started_at=now,
+            self.repo.log_collection(run_id=run_id, event=self.HISTORY_EVENT + (f"_{which}" if which else ""), status=status, started_at=now,
                                      finished_at=self.clock(), message=message)
         except Exception:  # noqa: BLE001 - the marker only spaces out the reads; the pass carries on without it
             log.warning("Could not record the account history read time", exc_info=True)
@@ -178,7 +183,9 @@ class BrokerFeed:
             # candle loop fell behind.
             out["standby"] = {"pcLastPriceSecondsAgo": round(pc_age)}
             if not due:
-                return {"outcome": "standby", "reason": "The PC collector is running.", **out["standby"]}
+                extra = self._mirror_extra_accounts(now, started)
+                return {"outcome": "standby", "reason": "The PC collector is running.", **out["standby"],
+                        **({"extraAccounts": extra} if extra else {})}
         try:
             with self.gateway_factory(self.settings) as gw:
                 if hasattr(gw, "api") and self.timer is time.monotonic:
@@ -231,9 +238,43 @@ class BrokerFeed:
                     out["timeOffsetSeconds"] = offsets
         except MT5Error as exc:
             log.warning("Broker feed failed: %s", exc)
-            return {"outcome": "failed", "error": f"{type(exc).__name__}: {exc}"[:300]}
+            out = {"outcome": "failed", "error": f"{type(exc).__name__}: {exc}"[:300]}
+        extra = self._mirror_extra_accounts(now, started)
+        if extra:
+            out["extraAccounts"] = extra
+        if out["outcome"] == "failed":
+            return out
         if out.get("tickErrors") and not out["ticks"]:
             out["outcome"] = "failed"
+        return out
+
+
+    def _mirror_extra_accounts(self, now: datetime, started: float) -> dict[str, Any]:
+        """Mirrors each METAAPI_EXTRA_ACCOUNT_IDS account (read-only). Keys are the id's last 4 characters."""
+        from aurum.account.recorder import AccountRecorder
+        from aurum.config import metaapi_extra_account_ids, settings_for_metaapi_account
+        from aurum.gateways.mt5_gateway import MT5Error
+        ids = metaapi_extra_account_ids(self.settings)
+        if not ids:
+            return {}
+        history = self._history_due(now, "extra")
+        out: dict[str, Any] = {}
+        for acc in ids:
+            tag = f"…{acc[-4:]}"
+            if self.timer() - started >= self.settings.metaapi_feed_budget_seconds:
+                out[tag] = {"deferred": "time budget"}
+                continue
+            try:
+                with self.gateway_factory(settings_for_metaapi_account(self.settings, acc)) as gw:
+                    if hasattr(gw, "api") and self.timer is time.monotonic:
+                        gw.api.deadline = started + self.settings.metaapi_feed_deadline_seconds
+                    out[tag] = AccountRecorder(self.engine).sync(
+                        gw, lookback_days=self.settings.metaapi_account_lookback_days, now=now, history=history)
+            except (MT5Error, ValueError) as exc:
+                log.warning("Extra account mirror failed for %s: %s", tag, exc)
+                out[tag] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+        if history:
+            self._mark_history(f"{self.FEED_PREFIX}{uuid.uuid4().hex[:31]}", now, "success", None, "extra")
         return out
 
 

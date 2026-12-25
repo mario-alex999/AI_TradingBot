@@ -103,7 +103,7 @@ was replaced.
 - **Indexes.**
   - Queue indexes (status, expiry or next attempt).
   - Lookup indexes.
-  - 4 partial unique safety indexes: one active request per idea, one final decision, one active management request
+  - 4 partial unique safety indexes: one active request per idea (per idea and trading account since migration 0022), one final decision, one active management request
     per position, one final management decision.
   - 9 triggers: state transitions, plus 8 append-only.
 

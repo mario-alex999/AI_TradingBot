@@ -79,7 +79,8 @@ class TradeIdeaVersion(Base):
 class ApprovalRequest(Base):
     __tablename__ = "approval_requests"
     __table_args__ = (
-        Index("uq_approval_requests_active_idea", "idea_id", unique=True,
+        # One active request per idea and trading account (migration 0022; was one per idea).
+        Index("uq_approval_requests_active_idea_account", "idea_id", text("COALESCE(account_login, '')"), unique=True,
               postgresql_where=text(_ACTIVE_APPROVAL_SQL), sqlite_where=text(_ACTIVE_APPROVAL_SQL)),
         Index("ix_approval_requests_status_expires", "status", "expires_at"),
     )

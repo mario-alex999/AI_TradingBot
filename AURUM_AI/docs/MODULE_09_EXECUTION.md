@@ -178,6 +178,8 @@ the person's name; it publishes `execution.kill_switch.activated` / `reset` and 
 | `EXECUTION_ALLOWED_LOGINS` | empty | Comma-separated MT5 logins that may trade. Empty means no account may trade (health shows degraded in demo mode). |
 | `EXECUTION_METAAPI_TOKEN` | blank | MetaApi token with trading rights. Blank uses `METAAPI_TOKEN`. Store it as a sensitive variable. |
 | `METAAPI_ACCOUNT_ID` | - | The MetaApi account (shared with the read-only feed). |
+| `METAAPI_EXTRA_ACCOUNT_IDS` | blank | More MetaApi accounts, comma-separated (e.g. a second administrator's own demo account). See "Several accounts". |
+| `METAAPI_EXTRA_ACCOUNT_TOKENS` | blank | Secret. `accountId=token,...` for an extra account under another MetaApi login; used for both its mirror and its orders. Others use `METAAPI_TOKEN` / `EXECUTION_METAAPI_TOKEN`. |
 | `EXECUTION_LIMIT_MAX_HOURS` | `24` | A limit order never rests longer than this, even when the trade idea is valid for longer. |
 | `EXECUTION_MAX_WAIT_MINUTES` | `10` | A request held before placing (stale quote, kill switch, daily cap, broker down) expires after this long. Waiting for the price to come back to the entry is not limited by it. |
 | `EXECUTION_MAX_ORDERS_PER_DAY` | `5` | Orders placed per UTC day. |
@@ -186,6 +188,24 @@ the person's name; it publishes `execution.kill_switch.activated` / `reset` and 
 | `EXECUTION_UNKNOWN_REVIEW_MINUTES` | `5` | Unknown outcome not found after this long goes to manual review. |
 | `EXECUTION_BUDGET_SECONDS` | `15` | Per worker tick; later requests wait for the next tick. |
 | `NOTIFY_TELEGRAM_ENABLED` | `false` | Turns the Telegram channel on (see below). |
+
+### Several accounts (two administrators, each trading their own account)
+
+With a second MT5 DEMO account in both `METAAPI_EXTRA_ACCOUNT_IDS` (its MetaApi account id) and
+`EXECUTION_ALLOWED_LOGINS` (its MT5 login):
+
+* Module 01's cloud feed mirrors it read-only every worker tick (balance, positions, history), on its own connection.
+* Module 07 opens **one approval request per account** for every trade idea (migration 0022 allows one active request
+  per idea *and* account). Each is assessed by Module 06 on that account's own balance and positions (R047 counts one
+  live assessment per idea per account) and can be approved only by people whose account scope includes that account.
+* Module 09 connects to every configured account each pass and sends a request **only through the connection whose
+  login is the request's approved account**. If that account does not answer, the request waits (nothing goes to the
+  other account); the usual checks still refuse a login mismatch. Positions are compared per account. The kill switch,
+  the limit-order rules and `EXECUTION_MAX_ORDERS_PER_DAY` (counted over all accounts) apply as before.
+* With one account (no extra ids) everything works exactly as before: one request per idea, one connection.
+
+Each extra MetaApi account needs the demo **trading** password, like the main one. An extra account under another
+person's MetaApi login also needs its token in `METAAPI_EXTRA_ACCOUNT_TOKENS` (with trading permission).
 
 ### MetaApi needs the trading password
 
@@ -230,7 +250,7 @@ There is deliberately no endpoint that submits or places an order.
 
 **People limited to some accounts** (`users.account_scope`, e.g. two administrators with their own accounts): they see
 only their accounts' requests and discrepancies (and those with no account), get `404` for another account's request,
-and see `{"connected": true, "hidden": true}` instead of the live execution account when it is not theirs. They may
+and see `{"connected": false, "hidden": true}` (shown as not connected) instead of the live execution account when it is not theirs. They may
 set or reset only an `account` kill switch for one of their own logins (`403 ACCOUNT_FORBIDDEN` otherwise). People with
 no scope are unaffected.
 
@@ -243,7 +263,7 @@ no scope are unaffected.
 `/approvals/execution/results` (`submitted` when sent and while the limit order rests, `filled`, `partial`, `cancelled`,
 `rejected`, `failed`). `execution.order.accepted` appears only for requests recorded before limit orders existed.
 
-## Database (migrations `0018_trade_execution.sql`, `0019_execution_limit_orders.sql`)
+## Database (migrations `0018_trade_execution.sql`, `0019_execution_limit_orders.sql`; Module 07's `0022_approval_per_account.sql` for several accounts)
 
 `execution_requests` (one row per Module 07 hand-off, environment always `DEMO`; 0019 adds `order_expires_at`,
 `cancel_reason`, `cancel_requested_at`, `cancel_requested_by` and `order_missing_since` for resting limit orders),
@@ -288,6 +308,8 @@ python -m aurum.cli execution account     # live demo account (login masked)
 * A resting order is not re-checked by Module 06 after it is placed; exposure from other trades approved meanwhile is
   assessed by Module 06 for those trades.
 * The margin check is an estimate.
+* With several accounts, `EXECUTION_MAX_ORDERS_PER_DAY` is one cap shared by all accounts, and the Trade Execution page
+  of an unscoped person shows the main account only.
 * MetaApi is the only real adapter; a native Windows MT5 terminal adapter is not built.
 * Tested with mocks only (see the testing status above).
 * `metaapi.cloud` is not reachable from Claude's cloud sessions, so the first live check has to run on the hosted API or
@@ -301,6 +323,9 @@ person, partial fills, refused and unanswered cancels, orders expired or vanishe
 unknown outcomes, management, reconciliation), `tests/execution/test_metaapi_broker.py` (MetaApi adapter against a mocked
 REST API, including the limit-order, cancel and order-history calls, the client id shape and the `details` of a
 validation refusal), `tests/execution/test_execution_api.py` (sign-in,
-roles, human-only controls, cancel endpoint, no order endpoint, two administrators each limited to their own account), `aurum-frontend/src/test/execution.test.tsx` (dashboard,
+roles, human-only controls, cancel endpoint, no order endpoint, two administrators each limited to their own account), `tests/execution/test_two_accounts.py` (one
+request per account, each admin approves only their own, an order goes only to its own account's connection, a
+disconnected account waits, positions compared per account, an idea update replaces every account's request, one-account
+set-up unchanged), `aurum-frontend/src/test/execution.test.tsx` (dashboard,
 waiting order and Cancel limit order) and `aurum-frontend/src/test/approvals.test.tsx` (the approval dialog says it is a
 limit order).

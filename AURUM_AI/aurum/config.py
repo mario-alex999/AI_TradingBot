@@ -57,6 +57,14 @@ class Settings(BaseSettings):
     market_data_backend: Literal["mt5", "metaapi"] = "mt5"
     metaapi_token: SecretStr | None = None
     metaapi_account_id: str | None = None
+    # More MetaApi account ids, comma-separated (e.g. a second administrator's own MT5 DEMO account). The worker mirrors
+    # each one's balance, positions and history (read-only), and Module 09 sends an approved order for that account's
+    # login only through that account's own id. Blank = one account, as before. Not secrets, but never logged in full.
+    metaapi_extra_account_ids: str = ""
+    # Secret. Only when an extra account belongs to ANOTHER MetaApi login: "accountId=token,accountId2=token2". That
+    # account is then read and traded with its own token (it needs trading permission for Module 09); accounts not
+    # listed use METAAPI_TOKEN (and EXECUTION_METAAPI_TOKEN for orders). Never logged or returned.
+    metaapi_extra_account_tokens: SecretStr | None = None
     metaapi_domain: str = "agiliumtrade.agiliumtrade.ai"     # provisioning API domain; the client domain is looked up
     metaapi_region: str | None = None                        # blank = the account's own region from MetaApi
     metaapi_timeout_seconds: float = Field(20, gt=0, le=120)
@@ -267,7 +275,7 @@ class Settings(BaseSettings):
 
     @field_validator("mt5_login", "mt5_terminal_path", "mt5_server", "mt5_password", "database_url",
                      "aurum_admin_api_key", "economic_calendar_provider", "economic_calendar_api_key",
-                     "economic_calendar_base_url", "fred_api_key", "twelve_data_api_key", "fork_sync_token", "fork_sync_repo", "metaapi_token", "metaapi_account_id", "metaapi_region", "risk_max_per_trade_pct", "risk_max_daily_loss_pct",
+                     "economic_calendar_base_url", "fred_api_key", "twelve_data_api_key", "fork_sync_token", "fork_sync_repo", "metaapi_token", "metaapi_account_id", "metaapi_extra_account_tokens", "metaapi_region", "risk_max_per_trade_pct", "risk_max_daily_loss_pct",
                      "risk_max_open_positions", "risk_max_total_exposure_pct", "risk_max_correlated_exposure_pct", "anthropic_api_key", "openai_api_key", "ai_provider_model", "ai_provider_base_url",
                      "ai_review_monthly_budget_usd", "approvals_events_webhook_url", "smtp_host", "smtp_username",
                      "smtp_password", "smtp_from", "telegram_bot_token", "telegram_chat_id", "orchestration_service_token",
@@ -422,6 +430,43 @@ def enabled_instruments(settings: Settings, instruments: dict[str, InstrumentCon
         raise SymbolMappingError(f"Enabled instrument(s) {missing} are not defined in "
                                  f"{settings.instruments_config}. Add a broker_symbol mapping for them.")
     return [instruments[s] for s in settings.enabled_instruments]
+
+
+def metaapi_extra_account_ids(settings: Any) -> list[str]:
+    """METAAPI_EXTRA_ACCOUNT_IDS as a list, without the main METAAPI_ACCOUNT_ID or repeats."""
+    main = str(getattr(settings, "metaapi_account_id", None) or "").strip()
+    out: list[str] = []
+    for x in str(getattr(settings, "metaapi_extra_account_ids", "") or "").replace(";", ",").split(","):
+        x = x.strip()
+        if x and x != main and x not in out:
+            out.append(x)
+    return out
+
+
+def _extra_token(settings: Any, account_id: str) -> SecretStr | None:
+    raw = getattr(settings, "metaapi_extra_account_tokens", None)
+    text = raw.get_secret_value() if isinstance(raw, SecretStr) else str(raw or "")
+    for part in text.replace(";", ",").split(","):
+        k, sep, v = part.partition("=")
+        if sep and k.strip() == account_id and v.strip():
+            return SecretStr(v.strip())
+    return None
+
+
+def settings_for_metaapi_account(settings: Any, account_id: str) -> Any:
+    """A copy of the settings that reads (or, in Module 09, trades) through another MetaApi account id - with that
+    account's own token from METAAPI_EXTRA_ACCOUNT_TOKENS when it belongs to another MetaApi login."""
+    update: dict[str, Any] = {"metaapi_account_id": account_id}
+    token = _extra_token(settings, account_id)
+    if token is not None:
+        update.update(metaapi_token=token, execution_metaapi_token=token)
+    if hasattr(settings, "model_copy"):
+        return settings.model_copy(update=update)
+    import copy
+    c = copy.copy(settings)
+    for k, v in update.items():
+        setattr(c, k, v)
+    return c
 
 
 @lru_cache(maxsize=1)

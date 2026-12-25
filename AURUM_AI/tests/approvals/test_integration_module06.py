@@ -146,3 +146,39 @@ def test_a_real_duplicate_still_blocks(real):
     assert new["risk_decision"] == "BLOCK", new
     assert risk.validate_assessment(other)["valid"] is True
     assert risk.release_idea_assessments("idea-54", "wf08-03:", "test", "x", None) == []
+
+
+def test_r047_counts_one_live_assessment_per_idea_per_account(h):
+    """A second administrator's account gets its own request (and assessment) for the same idea: R047 must not count
+    the first account's assessment as a duplicate, but still blocks a second live one on the same account."""
+    import copy
+    import dataclasses
+
+    class TwoAccounts(MemoryRiskData):
+        login = 12345
+
+        def account_snapshot(self):
+            s = super().account_snapshot()
+            return None if s is None else dataclasses.replace(s, login=self.login)
+
+        def with_account(self, login):
+            twin = copy.copy(self)
+            twin.login = int(login)
+            return twin
+
+    data = TwoAccounts(now=h.clock())
+    cal = TradingCalendar(TradingDay())
+    d = cal.trading_date(cal.month(data.now).start) - timedelta(days=1)
+    while d <= cal.trading_date(data.now):
+        data.history.append(EquityPoint(cal.day_start(d), data.equity, data.balance))
+        d += timedelta(days=1)
+    risk = RiskService(h.engine, None, data=data, clock=h.clock)
+    first = _screen(risk, 61)                                                   # account 12345
+    p = {"symbol": "EURUSD", "direction": "BUY", "entry": "1.10010", "stop_loss": "1.09810", "take_profit": "1.10510",
+         "strategy": "trend_pullback", "timeframe": "H1", "trade_idea_id": "idea-61", "source": "module_07"}
+    other = risk.assess({**p, "account_login": "22222"}, "module_07", "c", "idea-61:v1:22222")
+    assert "R047" not in [v["rule_id"] for v in other["rule_violations"]], other["rule_violations"]
+    assert other["account_login"] == "22222"
+    same = risk.assess({**p, "account_login": "12345"}, "module_07", "c", "idea-61:v1:12345")
+    assert "R047" in [v["rule_id"] for v in same["rule_violations"]]
+    assert risk.validate_assessment(first)["valid"] is True

@@ -547,3 +547,41 @@ def test_retries_are_limited(tmp_path):
         with pytest.raises(MT5ConnectionError, match="2 tries"):
             gw.copy_rates("EURUSDm", "H1", 0, 5)
         assert "EURUSDm" in gw.slow_symbols
+
+
+def test_broker_feed_mirrors_a_second_administrators_account_with_its_own_token(tmp_path):
+    """METAAPI_EXTRA_ACCOUNT_IDS: each extra account is mirrored (read-only) on its own connection, with its own token
+    from METAAPI_EXTRA_ACCOUNT_TOKENS when it belongs to another MetaApi login; one failing does not stop the rest."""
+    s = settings_for(tmp_path, metaapi_extra_account_ids="second-1111, broken-2222",
+                     metaapi_extra_account_tokens="second-1111=their-own-token")
+    eng = engine_from_settings(s)
+    init_database(eng)
+    fake = FakeMetaApi()
+    seen: list[tuple[str, str]] = []
+
+    def factory(st):
+        seen.append((st.metaapi_account_id, st.metaapi_token.get_secret_value()))
+        if st.metaapi_account_id == "broken-2222":
+            raise MT5ConnectionError("account not found (test)")
+        same = st.model_copy(update={"metaapi_account_id": ACCOUNT, "metaapi_token": s.metaapi_token})  # the fake knows one
+        return MetaApiGateway(same, transport=httpx.MockTransport(fake))
+    out = BrokerFeed(eng, s, gateway_factory=factory, clock=lambda: NOW).run()
+    assert out["outcome"] == "updated", out
+    assert seen == [(ACCOUNT, TOKEN), ("second-1111", "their-own-token"), ("broken-2222", TOKEN)]
+    assert out["extraAccounts"]["…1111"]["login"] == 12345678
+    assert out["extraAccounts"]["…2222"]["error"].startswith("MT5ConnectionError")
+    assert {r.method for r in fake.requests} == {"GET"}
+    assert "their-own-token" not in str(out)
+
+
+def test_extra_account_settings_helpers():
+    from aurum.config import metaapi_extra_account_ids, settings_for_metaapi_account
+    s = Settings(_env_file=None, metaapi_account_id="main", metaapi_token="T", metaapi_extra_account_ids="b, main,c;b",
+                 metaapi_extra_account_tokens="b=TB")
+    assert metaapi_extra_account_ids(s) == ["b", "c"]
+    b, c = settings_for_metaapi_account(s, "b"), settings_for_metaapi_account(s, "c")
+    assert b.metaapi_account_id == "b" and b.metaapi_token.get_secret_value() == "TB"
+    assert b.execution_metaapi_token.get_secret_value() == "TB"           # its orders use its own token too
+    assert c.metaapi_token.get_secret_value() == "T" and c.execution_metaapi_token is None
+    assert s.metaapi_account_id == "main" and "TB" not in repr(s)
+    assert metaapi_extra_account_ids(Settings(_env_file=None)) == []

@@ -61,6 +61,7 @@ class FakeRisk:
         self.quote_age = timedelta(seconds=5)
         self.unavailable = False
         self.account = "1001"
+        self.mirrored: set[str] = set()       # more mirrored accounts, besides self.account
         self.assessments: dict[str, dict[str, Any]] = {}
         self.cancelled: set[str] = set()
         self.invalid: set[str] = set()
@@ -104,6 +105,8 @@ class FakeRisk:
 
     def account_login(self, login=None) -> str | None:
         self._up()
+        if login is not None and str(login) in self.mirrored:
+            return str(login)                  # another mirrored account (e.g. a second administrator's)
         return self.account
 
     def active_locks(self, symbol: str | None = None, strategy: str | None = None) -> list[dict[str, Any]]:
