@@ -89,11 +89,11 @@ class Worker:
         # to check, send or reconcile, and stops starting new requests after EXECUTION_BUDGET_SECONDS.
         steps.insert(0, ("execution", self._execution))
         agents = self._agent_runs()
-        snapshot = getattr(st, "analysis_snapshot_enabled", False) and bool(agents.analysis_due())
+        snapshot = getattr(st, "analysis_snapshot_enabled", False) and self._due(lambda: bool(agents.analysis_due()))
         if snapshot:
             steps.append(("analysis_snapshot", agents.analysis_snapshot))  # after the feeds: it reads their candles
         # Never both in one tick: together they could pass the hosted 60-second limit.
-        if not snapshot and getattr(st, "strategy_evaluation_enabled", False) and agents.evaluation_due():
+        if not snapshot and getattr(st, "strategy_evaluation_enabled", False) and self._due(lambda: bool(agents.evaluation_due())):
             steps.append(("strategy_evaluation", lambda: agents.strategy_evaluation(tick_started=tick_started)))
         if getattr(st, "monitoring_enabled", False) and self._monitoring_due():
             steps.append(("monitoring", self._monitoring))                  # after the feeds: it reads what they stored
@@ -160,7 +160,15 @@ class Worker:
 
     def _agent_runs(self) -> Any:
         from aurum.orchestration.agent_runs import AgentRuns
-        return AgentRuns(self.svc.repo.engine, self.svc.settings, clock=self.svc.now)
+        return AgentRuns(getattr(self.svc.repo, "engine", None), self.svc.settings, clock=lambda: self.svc.now())
+
+    @staticmethod
+    def _due(check: Any) -> bool:
+        try:
+            return check()
+        except Exception:  # noqa: BLE001 - module tables missing or not configured: the step is not due
+            log.warning("Worker step due-check failed", exc_info=True)
+            return False
 
     def _monitoring_service(self) -> Any:
         from aurum.monitoring.service import MonitoringService
