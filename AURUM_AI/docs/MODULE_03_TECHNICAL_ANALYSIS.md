@@ -166,6 +166,11 @@ python -m aurum.api                                           # API on http://12
 | GET | `/api/v1/analysis/runs`, `/api/v1/analysis/zones` | persisted history |
 | POST | `/api/v1/analysis/run` `{symbol, timeframes?, asOf?}` | **admin**: analyse all timeframes and persist |
 
+On a deployment without anyone running `--persist`, the Module 08 worker's `analysis_snapshot` step stores the
+multi-timeframe analysis (`analyze_confluence(persist=True)`) for each enabled instrument every
+`ANALYSIS_SNAPSHOT_INTERVAL_SECONDS` (default 900) while new candles arrive (`ANALYSIS_SNAPSHOT_ENABLED=false` turns it
+off). Those runs are what the Market Structure and ICT/SMC agents and Module 10's `module_03` health report.
+
 Errors: unknown instrument 404, bad timeframe 422, database unavailable 503, too few candles → 200 with
 `status: insufficient_data`.
 

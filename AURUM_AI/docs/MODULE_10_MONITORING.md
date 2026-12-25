@@ -32,7 +32,7 @@ database tables (migration `0020_monitoring.sql`), the API, the worker step and 
 | --- | --- | --- |
 | 01 Market data / account mirror | `market_candles`, `market_ticks`, `data_collection_logs`, `account_snapshots`, `account_deals`, `trade_records`, `account_orders` | price freshness; equity, balance, margin; broker-confirmed closed trades and their net result; deposits and withdrawals; open positions and pending orders |
 | 02 COT | `cot_reports`, `cot_ingestion_logs` | report age against the Friday release cycle |
-| 03 / 04 Technical and market intelligence | their run tables | last run, failures in 24 h |
+| 03 / 04 Technical and market intelligence | their run tables (Module 03's are written by the worker's `analysis_snapshot` step) | last run, failures in 24 h |
 | 05 AI analysis | `trade_ideas`, `trade_candidates`, `candidate_outcomes`, `candidate_ai_reviews`, `decision_runs`, `backtest_runs`, `backtest_trades` | idea funnel, grade, setup, market condition and model of each trade; simulated and backtest results; AI review quality and cost |
 | 06 Risk | `risk_assessments`, and the decision Module 07 stored with each request | whether an idea was blocked; assessment errors in 24 h |
 | 07 Human approval | `approval_requests`, outbox and notification records, `/approvals/health` data | the approved risk amount (the R basis), planned R:R, strategy and timeframe; who approved; queue health |
