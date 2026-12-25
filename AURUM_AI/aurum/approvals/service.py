@@ -224,7 +224,8 @@ class ApprovalService:
             if idea is not None:
                 cur = self._version(s, idea.idea_id, idea.current_version)
                 if cur.payload_hash == payload.payload_hash():
-                    req = self._active_request(s, idea.idea_id)
+                    reqs = self._active_requests(s, idea.idea_id)
+                    req = reqs[0] if reqs else None
                     return {"idea_id": idea.idea_id, "version": idea.current_version, "duplicate": True,
                             "approval_id": req.approval_id if req else None}
                 if not update:
@@ -251,8 +252,32 @@ class ApprovalService:
                             correlation_id=idea.correlation_id, details={"version": version, "source": source,
                                                                          "payload_hash": payload.payload_hash()})
         approval = self._open_request(idea.idea_id, version, who, parent=None, supersedes=supersedes)
-        return {"idea_id": idea.idea_id, "version": version, "duplicate": False, "approval_id": approval.get("approval_id"),
-                "status": approval.get("status")}
+        out = {"idea_id": idea.idea_id, "version": version, "duplicate": False, "approval_id": approval.get("approval_id"),
+               "status": approval.get("status")}
+        extra = [self._open_request(idea.idea_id, version, who, parent=None, account=login)
+                 for login in self._extra_accounts(approval.get("account_login"))]
+        if extra:
+            out["account_requests"] = [{"account_login": a.get("account_login"), "approval_id": a.get("approval_id"),
+                                        "status": a.get("status")} for a in extra]
+        return out
+
+    def _extra_accounts(self, primary: str | None) -> list[str]:
+        """Other trading accounts that get their own request for every idea: logins in EXECUTION_ALLOWED_LOGINS other
+        than the default account, and only while Module 06 sees them mirrored. Each is assessed on its own balance and
+        positions, approved by the people who may act on it, and executed only on it. Empty (the usual single-account
+        set-up) = one request per idea, exactly as before."""
+        raw = str(getattr(self.settings, "execution_allowed_logins", "") or "")
+        logins = [x.strip() for x in raw.replace(";", ",").split(",") if x.strip()]
+        out: list[str] = []
+        for login in logins:
+            if login == primary or login in out:
+                continue
+            try:
+                if self.risk.account_login(login) == login:
+                    out.append(login)
+            except GatewayUnavailable:
+                continue
+        return out
 
     def _add_version(self, s: Session, idea: TradeIdea, version: int, p: intake.IdeaPayload, *, created_by: str,
                      reason: str | None, now: datetime, requested_volume: Decimal | None = None) -> TradeIdeaVersion:
@@ -274,19 +299,19 @@ class ApprovalService:
         return s.execute(select(TradeIdeaVersion).where(TradeIdeaVersion.idea_id == idea_id,
                                                         TradeIdeaVersion.version == version)).scalar_one()
 
-    def _active_request(self, s: Session, idea_id: str) -> ApprovalRequest | None:
-        return s.execute(select(ApprovalRequest).where(ApprovalRequest.idea_id == idea_id,
-                                                       ApprovalRequest.status.in_([x.value for x in ACTIVE]))).scalar_one_or_none()
+    def _active_requests(self, s: Session, idea_id: str) -> list[ApprovalRequest]:
+        """The idea's active requests: one per trading account (usually just one)."""
+        return list(s.execute(select(ApprovalRequest).where(ApprovalRequest.idea_id == idea_id,
+                                                            ApprovalRequest.status.in_([x.value for x in ACTIVE]))
+                              .order_by(ApprovalRequest.created_at)).scalars().all())
 
     def _supersede(self, s: Session, idea_id: str, now: datetime, who: Actor, reason: str) -> None:
-        req = self._active_request(s, idea_id)
-        if req is None:
-            return
-        if req.status in (S.EXECUTION_PENDING.value, S.EXECUTION_SUBMITTED.value):
+        reqs = self._active_requests(s, idea_id)
+        if any(r.status in (S.EXECUTION_PENDING.value, S.EXECUTION_SUBMITTED.value) for r in reqs):
             raise ApprovalError(409, "ALREADY_HANDED_OFF", "This idea's approval was already handed to execution; it cannot be "
                                                            "changed. Use trade management for the resulting position.")
-        target = S.INVALIDATED.value
-        self._move(s, req, target, who, reason, now, event="approval.invalidated")
+        for req in reqs:
+            self._move(s, req, S.INVALIDATED.value, who, reason, now, event="approval.invalidated")
 
     # ---- opening a request -----------------------------------------------------------------------------------------------
     def _proposal(self, idea: TradeIdea, v: TradeIdeaVersion, account_login: str | None = None) -> dict[str, Any]:
@@ -351,7 +376,8 @@ class ApprovalService:
         return evidence_mod.build(self._version_dict(idea, v), risk, candidate, review, gates, market, now)
 
     def _open_request(self, idea_id: str, version: int, who: Actor, parent: str | None,
-                      supersedes: str | None = None) -> dict[str, Any]:
+                      supersedes: str | None = None, account: str | None = None) -> dict[str, Any]:
+        """``account``: open the request for this trading account instead of the default one (see _extra_accounts)."""
         with self.repo.read() as s:
             idea = s.get(TradeIdea, idea_id)
             v = self._version(s, idea_id, version)
@@ -360,12 +386,12 @@ class ApprovalService:
         if supersedes:
             # Free R047 first: the request's assessment replaces the screening one (its risk is reserved once).
             self._cancel_assessment_later(supersedes, "Superseded by the Module 07 approval request's own assessment.")
-        risk = self._assess(idea, v, "intake", cid)
+        risk = self._assess(idea, v, "intake", cid, account)
         ev = self._gather(idea, v, risk)
         now = self.now()
         with self.repo.write() as s:
             policy, pv = self._policy(s)
-            key = f"{idea_id}:v{version}"
+            key = f"{idea_id}:v{version}" + (f":{account}" if account else "")
             existing = s.execute(select(ApprovalRequest).where(ApprovalRequest.idempotency_key == key)).scalar_one_or_none()
             current = s.get(TradeIdea, idea_id)
             if existing is not None or current.current_version != version or current.status != "active":
@@ -375,7 +401,7 @@ class ApprovalService:
             high_vol = str((((risk or {}).get("market_status") or {}).get("volatility_regime")) or "").upper() in ("HIGH", "VERY_HIGH", "EXTREME")
             expires, expiry_reason = policy.expires_at(now, idea.timeframe, idea.symbol, idea.strategy, v.expires_at, high_vol)
             decision = (risk or {}).get("decision") or "ERROR"
-            account = self._account_login()
+            account = account or self._account_login()
             approval_id = str(uuid.uuid4())
             snap = ApprovalEvidenceSnapshot(id=str(uuid.uuid4()), approval_id=approval_id, idea_id=idea_id, idea_version=version,
                                             content=ev["content"], content_hash=ev["hash"], completeness=ev["completeness"],
@@ -882,7 +908,9 @@ class ApprovalService:
         self._cancel_assessment_later(assessment, "Modification requested in Module 07.")
         out: dict[str, Any] = {"modification_id": mod.id, "previous_approval_id": approval_id, "status": mod.status}
         if new_version is not None:
-            new_req = self._open_request(req.idea_id, new_version, Actor.of(who), parent=approval_id)
+            new_req = self._open_request(req.idea_id, new_version, Actor.of(who), parent=approval_id,
+                                         account=None if req.account_login in (None, self._account_login())
+                                         else req.account_login)
             with self.repo.write() as s:
                 m = s.get(ModificationRequest, mod.id)
                 m.new_approval_id = new_req.get("approval_id")
@@ -2119,10 +2147,10 @@ class ApprovalService:
         elif etype == "trade_idea.cancelled":
             idea_id = str(payload.get("idea_id") or "")
             with self.repo.read() as s:
-                req = self._active_request(s, idea_id)
-            if req is not None:
-                self.close_for_source(req.approval_id, req.status, str(payload.get("reason") or "Cancelled by the idea's source."))
-            result = {"idea_id": idea_id, "closed": req is not None}
+                reqs = [(r.approval_id, r.status) for r in self._active_requests(s, idea_id)]
+            for rid, rstatus in reqs:
+                self.close_for_source(rid, rstatus, str(payload.get("reason") or "Cancelled by the idea's source."))
+            result = {"idea_id": idea_id, "closed": bool(reqs)}
         elif etype in ("execution.completed", "execution.failed", "execution.result"):
             result = self.report_execution(who, {**payload, "event_id": eid})
         elif etype == "position.updated":
@@ -2349,8 +2377,9 @@ class ApprovalService:
 
     def idea_evidence(self, idea_id: str, who: Principal) -> dict[str, Any]:
         with self.repo.read() as s:
-            req = s.execute(select(ApprovalRequest).where(ApprovalRequest.idea_id == idea_id)
-                            .order_by(ApprovalRequest.created_at.desc()).limit(1)).scalar_one_or_none()
+            reqs = s.execute(select(ApprovalRequest).where(ApprovalRequest.idea_id == idea_id)
+                             .order_by(ApprovalRequest.created_at.desc())).scalars().all()
+            req = next((r for r in reqs if who.may_access_account(r.account_login)), None)
         if req is None:
             raise ApprovalError(404, "NOT_FOUND", "No evidence for this idea.")
         return self.evidence(req.approval_id, who)

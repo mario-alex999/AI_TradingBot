@@ -226,12 +226,17 @@ class RiskRepository:
         return [Reservation(r.assessment_id, r.symbol, r.direction, r.asset_class, r.strategy, r.reserved_risk,
                             _utc(r.expires_at)) for r in s.execute(q).scalars().all()]
 
-    def active_for_idea(self, s: Session, idea_id: str | None, now: datetime, exclude_key: str) -> list[str]:
+    def active_for_idea(self, s: Session, idea_id: str | None, now: datetime, exclude_key: str,
+                        account_login: int | None = None) -> list[str]:
+        """R047: live assessments of this trade idea. With ``account_login``, only that account's (and those with no
+        account): the same idea on another administrator's account is that account's own trade."""
         if not idea_id:
             return []
         q = select(RiskAssessment.assessment_id).where(and_(
             RiskAssessment.trade_idea_id == idea_id, RiskAssessment.decision.in_((PASS, REVIEW)),
             RiskAssessment.state == "active", RiskAssessment.expires_at > now, RiskAssessment.idempotency_key != exclude_key))
+        if account_login is not None:
+            q = q.where(or_(RiskAssessment.account_login.is_(None), RiskAssessment.account_login == int(account_login)))
         return [r for (r,) in s.execute(q).all()]
 
     def get_assessment(self, assessment_id: str) -> dict[str, Any] | None:

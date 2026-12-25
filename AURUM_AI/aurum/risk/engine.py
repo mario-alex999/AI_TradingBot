@@ -310,7 +310,7 @@ class RiskEngine:
             portfolio, ccy_rows = self._portfolio(cfg, account, now, reservations)
             correlations = self._correlations(cfg, p.symbol, [i.symbol for i in portfolio.items], now)
             ctx = AssessmentContext(p, cfg, version, now, account, spec, spec_error, math, calc_error, market, portfolio,
-                                    correlations, locks, self.repo.active_for_idea(s, p.trade_idea_id, now, key), cot, asset_class)
+                                    correlations, locks, self.repo.active_for_idea(s, p.trade_idea_id, now, key, login), cot, asset_class)
             acknowledged = self.repo.acknowledged_streaks(s)
             results = evaluate(ctx)
             if account.consecutive_losses and streak_fingerprint(account.streak_trade_ids) in acknowledged:

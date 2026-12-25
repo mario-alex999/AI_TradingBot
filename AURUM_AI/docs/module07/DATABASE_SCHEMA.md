@@ -61,8 +61,9 @@ erDiagram
 - **Lookups.** By `idea_id`, `symbol`, `approval_id`, `request_id`, `position_id`, `user_id`, `event_type` and
   `created_at` (see the migration for the full list).
 - **Partial unique (safety):**
-  - `uq_approval_requests_active_idea ON approval_requests(idea_id) WHERE status IN (active states)`: one live request
-    per idea.
+  - `uq_approval_requests_active_idea_account ON approval_requests(idea_id, COALESCE(account_login, '')) WHERE status IN
+    (active states)`: one live request per idea and trading account (migration 0022; it replaced 0009's
+    `uq_approval_requests_active_idea`, one per idea). With one trading account this is still one per idea.
   - `uq_approval_decisions_final ON approval_decisions(approval_id) WHERE is_final`: one final decision.
   - `uq_trade_management_active_position ON trade_management_requests(position_id) WHERE status IN (active states)`.
   - `uq_trade_management_decisions_final ON trade_management_decisions(request_id) WHERE is_final`.

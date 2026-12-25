@@ -122,6 +122,8 @@ the gateway from `MARKET_DATA_BACKEND`.
 | `MARKET_DATA_BACKEND` | `mt5` | `mt5`: the MetaTrader5 package (Windows). `metaapi`: MetaApi's cloud API |
 | `METAAPI_TOKEN` | none | MetaApi API token. Secret: it is sent in a header only and masked in logs |
 | `METAAPI_ACCOUNT_ID` | none | The MetaApi account id, not the MT5 login |
+| `METAAPI_EXTRA_ACCOUNT_IDS` | blank | More MetaApi account ids, comma-separated (e.g. a second administrator's own demo account). The feed mirrors each one's account read-only on every pass, on its own connection, even while the PC collector runs; prices and candles come from the main account only. One failing does not stop the others |
+| `METAAPI_EXTRA_ACCOUNT_TOKENS` | blank | Secret. `accountId=token,...` for an extra account under another MetaApi login; that account is read (and, in Module 09, traded) with its own token |
 | `METAAPI_REGION` | the account's own | Override only if MetaApi does not report a region |
 | `METAAPI_DOMAIN` | `agiliumtrade.agiliumtrade.ai` | MetaApi provisioning domain |
 | `METAAPI_TIMEOUT_SECONDS` | 20 | Per request |
@@ -140,7 +142,8 @@ the gateway from `MARKET_DATA_BACKEND`.
 
 ## Cost and limits
 
-MetaApi charges for running the cloud terminal, by account and by hour. Its pricing page lists a free allowance for
+MetaApi charges for running the cloud terminal, by account and by hour, so each extra account adds its own cost (to
+whichever MetaApi login it is under). Its pricing page lists a free allowance for
 testing. Check the current terms at metaapi.cloud before you leave the feed running. The per-person MT5 link
 (`/api/v1/mt5`, [MT5_ACCOUNT_LINK.md](MT5_ACCOUNT_LINK.md)) still uses terminal slots on a Windows PC and is not
 covered by this backend.
@@ -160,6 +163,8 @@ covered by this backend.
 * a hung candle request is retried on a new connection, a limited number of times; when every try times out, that
   instrument's other timeframes are skipped, and an instrument whose last collection failed goes after the others, so
   it cannot block them;
+* extra accounts: each mirrored on its own connection with its own token when one is given, one failing not stopping
+  the others, and the settings helpers;
 * `diagnose` for this backend.
 
 `tests/test_live_quotes.py` covers the live dashboard quotes with a fake gateway: the live price replaces an older

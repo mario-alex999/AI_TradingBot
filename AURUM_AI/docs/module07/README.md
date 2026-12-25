@@ -46,8 +46,8 @@ approval, re-checked at handoff, becomes an execution request for Module 09.
 
 ## Two administrators, each with their own trading account
 
-Each administrator signs in with their own username and is limited to their own MT5 DEMO account. Run on the PC that
-reaches the production database (passwords are asked for at a hidden prompt):
+Each administrator signs in with their own username, sees only their own MT5 DEMO account, and approves and trades only
+on it. Run on the PC that reaches the production database (passwords are asked for at a hidden prompt):
 
 ```powershell
 python -m aurum.cli users set-accounts admin --account 492093735          # the existing admin: only their account
@@ -55,12 +55,18 @@ python -m aurum.cli users create <second-admin> --role admin --account <their MT
 python -m aurum.cli users list                                            # the Accounts column shows each one's account
 ```
 
-Each sees only requests, positions, alerts, Module 09 orders and Module 10 analytics for their own account. Trade
-approvals are opened, and orders sent, only for the account Module 06 and Module 09 use (`METAAPI_ACCOUNT_ID`,
-`EXECUTION_ALLOWED_LOGINS`), so the second administrator approves nothing until their account is that account.
-To let them also approve trades on the first account: `users set-accounts <second-admin> --account <their login>
---account 492093735`. Their own account appears in the dashboard once it is mirrored (MT5 link on the PC, or the
-read-only feed).
+Then, on the `aurum-api` Vercel project (Production), so the second account is mirrored and traded:
+
+| Variable | Value |
+|---|---|
+| `METAAPI_EXTRA_ACCOUNT_IDS` | the second account's MetaApi account id (it needs the demo **trading** password in MetaApi) |
+| `METAAPI_EXTRA_ACCOUNT_TOKENS` | only if that account is under the second admin's own MetaApi login: `<account id>=<their token>` (Sensitive) |
+| `EXECUTION_ALLOWED_LOGINS` | `492093735,<their MT5 login>` |
+
+From then on every trade idea opens one request per account (migration `0022_approval_per_account.sql`, applied
+automatically). Module 06 assesses each on its own account, only people allowed on that account see and approve it, and
+Module 09 sends it only to that account (see docs/MODULE_09_EXECUTION.md, "Several accounts"). Without the extra
+account, everything stays one request per idea. `users set-accounts <name> --all` removes a person's limit.
 
 ## Quick start (Windows PowerShell, from `AURUM_AI`)
 ```powershell

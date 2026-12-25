@@ -48,3 +48,10 @@ def test_postgres_enforces_state_machine_and_append_only():
     with pytest.raises(Exception, match="append-only"):
         with engine.begin() as c:
             c.exec_driver_sql("UPDATE approval_audit_logs SET actor='x'")
+
+
+def test_0022_one_active_request_per_idea_and_account():
+    sql = (ROOT / "sql" / "migrations" / "0022_approval_per_account.sql").read_text(encoding="utf-8")
+    assert "uq_approval_requests_active_idea_account" in sql and "COALESCE(account_login, '')" in sql
+    assert sql.index("CREATE UNIQUE INDEX") < sql.index("DROP INDEX IF EXISTS uq_approval_requests_active_idea;")
+    assert "DROP TABLE" not in sql.upper()
