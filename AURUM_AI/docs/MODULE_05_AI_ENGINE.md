@@ -39,10 +39,12 @@ labelling every 5 minutes (step `signal_outcomes`); elsewhere run `python -m aur
 
 The same worker keeps a rolling strategy evaluation (step `strategy_evaluation`, `aurum/orchestration/agent_runs.py`):
 one instrument per pass, the one evaluated longest ago, backtested with this module's `backtest` over its last
-`STRATEGY_EVALUATION_HOURS` (default 8) of stored history ending at its newest candle; every instrument once per
+`STRATEGY_EVALUATION_HOURS` (default 24) of stored history ending at its newest candle; every instrument once per
 `STRATEGY_EVALUATION_INTERVAL_HOURS` (default 24). It is stored like any backtest and is what the Strategy Evaluation
-agent reports. The window is short because each replayed hour rebuilds the full context (about a second on the hosted
-worker); run longer backtests with `python -m aurum.cli decide backtest --from ... --to ...`.
+agent reports. Each replayed hour rebuilds the full context (several seconds on the hosted API), so the hosted 60-second
+tick leaves it out: an hourly timer calls `POST /api/v1/orchestration/worker/strategy-evaluation`, a 300-second function
+(see [MODULE_08_WF08_01.md](MODULE_08_WF08_01.md)). Run longer backtests with
+`python -m aurum.cli decide backtest --from ... --to ...`.
 
 | State | Meaning |
 |---|---|

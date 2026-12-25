@@ -20,6 +20,7 @@ Schedules   GET|POST /schedules; PUT /schedules/{id}; POST /schedules/{id}/pause
 Failures    GET /dead-letters; GET /dead-letters/{id}/export; POST /dead-letters/{id}/retry|resolve
 Leases      GET /locks; POST /locks/acquire|renew|release
 Worker      POST /worker/tick (one worker pass; orchestration:tick service tokens, for hosts without a resident worker)
+            POST /worker/strategy-evaluation (the strategy backtest the hosted tick leaves out; same tokens)
 Audit       GET /audit-logs
 """
 from __future__ import annotations
@@ -501,7 +502,23 @@ def build_router(state: AppState, svc: Callable[[], Any]) -> APIRouter:
         if (resp := limited(write_limit, who.id)) is not None:
             return resp
         from aurum.orchestration.worker import Worker
-        return run(response, lambda: _tick_summary(Worker(svc()).tick()), cid)
+        return run(response, lambda: _tick_summary(Worker(svc(), strategy_evaluation=False).tick()), cid)
+
+    @r.post("/worker/strategy-evaluation")
+    def worker_strategy_evaluation(response: Response, cid: str | None = Cid, who: Principal = Tick) -> Any:
+        """The Module 05 strategy evaluation (one instrument's backtest on stored history) that the 60-second hosted tick
+        leaves out. On Vercel this path is served by api/evaluate.py, which may run 300 seconds; an hourly timer calls it.
+        Does nothing when no instrument is due or STRATEGY_EVALUATION_ENABLED=false. Simulation only: nothing is traded."""
+        if (resp := limited(write_limit, who.id)) is not None:
+            return resp
+
+        def work() -> dict[str, Any]:
+            s = svc()
+            if not getattr(s.settings, "strategy_evaluation_enabled", False):
+                return {"evaluated": None, "reason": "STRATEGY_EVALUATION_ENABLED=false"}
+            from aurum.orchestration.agent_runs import AgentRuns
+            return AgentRuns(s.repo.engine, s.settings, clock=s.now).strategy_evaluation()
+        return run(response, work, cid)
 
     # ---- audit --------------------------------------------------------------------------------------------------------------
     @r.get("/audit-logs")

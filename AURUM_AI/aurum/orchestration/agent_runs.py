@@ -11,10 +11,11 @@ public service unchanged and add no analysis logic of their own:
                            (a closed market adds no identical runs). Stops starting new instruments after
                            ``ANALYSIS_BUDGET_SECONDS``.
 * ``strategy_evaluation`` - Module 05 ``backtest`` of ONE instrument per pass (the one evaluated longest ago) over its last
-                           ``STRATEGY_EVALUATION_HOURS`` (default 8) of stored history, ending at its newest stored candle. Each
-                           instrument is evaluated once per ``STRATEGY_EVALUATION_INTERVAL_HOURS``. Skipped when the tick
-                           has already used ``STRATEGY_START_LIMIT_SECONDS``, so the hosted 60-second limit holds; the next
-                           tick picks it up because "due" is read from the database.
+                           ``STRATEGY_EVALUATION_HOURS`` (default 24) of stored history, ending at its newest stored
+                           candle. Each instrument is evaluated once per ``STRATEGY_EVALUATION_INTERVAL_HOURS``. Each
+                           replayed hour rebuilds Module 05's full context (about a second locally, several on the hosted
+                           API), so on the hosted deployment it does not run inside the 60-second worker tick: an hourly
+                           timer calls ``POST /orchestration/worker/strategy-evaluation``, a function allowed 300 seconds.
 
 Both read stored candles only. Nothing here talks to MT5 or the broker, and nothing places, approves or changes a trade:
 backtests are simulations on stored history.
@@ -35,7 +36,6 @@ from aurum.database.connection import session_scope
 log = logging.getLogger(__name__)
 
 ANALYSIS_BUDGET_SECONDS = 10.0
-STRATEGY_START_LIMIT_SECONDS = 15.0
 # A candle is stamped with its open time and stored a little after it closes: one this close to the last analysis may be
 # newer data than that analysis saw. Older than this, the market has not moved since (closed market, stopped feed).
 CANDLE_SLACK = timedelta(minutes=15)
@@ -156,9 +156,7 @@ class AgentRuns:
         stale.sort(key=lambda s: last.get(s) or datetime.min.replace(tzinfo=timezone.utc))
         return stale[0] if stale else None
 
-    def strategy_evaluation(self, symbol: str | None = None, tick_started: float | None = None) -> dict[str, Any]:
-        if tick_started is not None and time.monotonic() - tick_started > STRATEGY_START_LIMIT_SECONDS:
-            return {"deferred": "the tick is already busy; the next tick evaluates"}
+    def strategy_evaluation(self, symbol: str | None = None) -> dict[str, Any]:
         symbol = symbol or self.evaluation_due()
         if symbol is None:
             return {"evaluated": None}

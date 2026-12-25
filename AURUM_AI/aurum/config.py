@@ -221,13 +221,13 @@ class Settings(BaseSettings):
     # analysis_snapshot: store Module 03's multi-timeframe analysis per instrument when new candles arrived and the
     # last stored run is older than the interval. strategy_evaluation: Module 05's backtest of one instrument (the one
     # evaluated longest ago) over its last STRATEGY_EVALUATION_HOURS of stored history
-    # (each replayed hour costs about a second on the hosted worker, so the window stays short; run longer backtests with
-    # `python -m aurum.cli decide backtest`), every instrument once per interval.
+    # (each replayed hour costs seconds, so the hosted tick leaves it to POST /orchestration/worker/strategy-evaluation,
+    # which may run 300 s; run longer backtests with `python -m aurum.cli decide backtest`), every instrument once per interval.
     analysis_snapshot_enabled: bool = True
     analysis_snapshot_interval_seconds: int = Field(900, ge=120, le=86_400)
     strategy_evaluation_enabled: bool = True
     strategy_evaluation_interval_hours: float = Field(24, ge=1, le=24 * 30)
-    strategy_evaluation_hours: int = Field(8, ge=1, le=48)
+    strategy_evaluation_hours: int = Field(24, ge=1, le=168)
 
     # Several MT5 accounts: the end-of-day merge of every account's trades into the bot's overall history uses trading
     # days that run midnight to midnight in this zone (IANA name, for example Etc/UTC or Europe/Athens for broker time).
