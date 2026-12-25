@@ -54,4 +54,19 @@ describe('Trade Learning Agent panel', () => {
     expect(screen.getByText(/Replicated: L1-G2/)).toBeInTheDocument();
     expect(screen.getByText('Passed')).toBeInTheDocument();
   });
+
+  it('shows what the agent is waiting for, and that the worker starts it', async () => {
+    mockApi({
+      'GET /agents/learning': { lineage, progress: { stage: 'collecting', message: 'L1-G3 is collecting closed trades: 2 of the 100 it needs.' } },
+      'GET /health': { status: 'ok' },
+    });
+    renderWithProviders(<LearningAgentPanel />, { mock: false });
+    expect(await screen.findByTestId('learning-progress')).toHaveTextContent('2 of the 100');
+  });
+
+  it('explains that the backend worker starts the agent when there is no lineage yet', async () => {
+    mockApi({ 'GET /agents/learning': { lineage: null, progress: { stage: 'not_started', message: 'Not started yet' } }, 'GET /health': { status: 'ok' } });
+    renderWithProviders(<LearningAgentPanel />, { mock: false });
+    expect(await screen.findByText(/backend worker starts the agent/i)).toBeInTheDocument();
+  });
 });

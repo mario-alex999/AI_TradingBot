@@ -41,6 +41,7 @@ def to_dict(lin: Lineage) -> dict[str, Any]:
             "pattern": [list(c) for c in a.pattern] if a.pattern else None,
             "discovery_stats": a.discovery_stats,
             "trial_progress": {"matched": len(a.trial_matched), "seen": a.trial_seen},
+            "trial_started_at": a.trial_started_at.isoformat() if a.trial_started_at else None,
             "trial_matched": [_trade_out(t) for t in a.trial_matched],
             "failed_trials": a.failed_trials,
             "rejected": [[list(c) for c in p] for p in a.rejected],
@@ -78,6 +79,7 @@ def from_dict(d: dict[str, Any]) -> Lineage:
             discovery_stats=a.get("discovery_stats"),
             trial_matched=[_trade_in(t) for t in a.get("trial_matched", [])],
             trial_seen=a.get("trial_progress", {}).get("seen", 0),
+            trial_started_at=_dt(a.get("trial_started_at")),
             failed_trials=a.get("failed_trials", 0),
             rejected=[tuple(tuple(c) for c in p) for p in a.get("rejected", [])],
             trials=a.get("trials", []),
@@ -114,3 +116,92 @@ class LineageStore:
             p.unlink()
             return True
         return False
+
+
+class DbLineageStore:
+    """The lineage in the ``learning_lineages`` table (migration 0021): what the cloud worker, the API, Module 05 and
+    Module 10 use. Same ``load`` / ``save`` / ``delete`` as :class:`LineageStore`."""
+
+    def __init__(self, engine: Any):
+        self.engine = engine
+
+    def ready(self) -> bool:
+        from sqlalchemy import inspect
+        try:
+            return inspect(self.engine).has_table("learning_lineages")
+        except Exception:  # noqa: BLE001 - database unreachable: callers fall back or report it
+            return False
+
+    def _row(self, s: Any, lineage_id: str) -> Any:
+        from .db_models import LearningLineageRow
+        return s.get(LearningLineageRow, lineage_id)
+
+    def load(self, lineage_id: str) -> Lineage | None:
+        d = self.load_dict(lineage_id)
+        return from_dict(d) if d else None
+
+    def load_dict(self, lineage_id: str) -> dict[str, Any] | None:
+        from aurum.database.connection import session_scope
+        with session_scope(self.engine) as s:
+            row = self._row(s, lineage_id)
+            return dict(row.state) if row is not None else None
+
+    def checked_at(self, lineage_id: str) -> datetime | None:
+        from aurum.database.connection import session_scope
+        with session_scope(self.engine) as s:
+            row = self._row(s, lineage_id)
+            return row.checked_at if row is not None else None
+
+    def save(self, lin: Lineage, checked_at: datetime | None = None) -> None:
+        from aurum.database.connection import session_scope
+
+        from .db_models import LearningLineageRow
+        state = json.loads(json.dumps(to_dict(lin), default=str))
+        now = checked_at or datetime.now(lin.created_at.tzinfo)
+        with session_scope(self.engine) as s:
+            row = self._row(s, lin.id)
+            if row is None:
+                s.add(LearningLineageRow(id=lin.id, status=lin.status, trades_observed=lin.trades_observed, state=state,
+                                         updated_at=now, checked_at=now))
+            else:
+                row.status, row.trades_observed, row.state, row.updated_at, row.checked_at = (
+                    lin.status, lin.trades_observed, state, now, now)
+
+    def touch(self, lineage_id: str, at: datetime) -> None:
+        """Record that the worker looked for new trades (nothing changed)."""
+        from aurum.database.connection import session_scope
+        with session_scope(self.engine) as s:
+            row = self._row(s, lineage_id)
+            if row is not None:
+                row.checked_at = at
+
+    def delete(self, lineage_id: str) -> bool:
+        from aurum.database.connection import session_scope
+        with session_scope(self.engine) as s:
+            row = self._row(s, lineage_id)
+            if row is None:
+                return False
+            s.delete(row)
+            return True
+
+
+def open_store(settings: Any, engine: Any | None = None) -> DbLineageStore | LineageStore:
+    """The database store when the ``learning_lineages`` table exists, else the JSON file under ``data/learning``.
+
+    A lineage that so far lived only in the file (a PC that ran ``learn run`` before migration 0021) is copied into the
+    database the first time, so its history carries over instead of a new generation 1 starting.
+    """
+    files = LineageStore(Path(settings.resolve(settings.data_dir)) / "learning")
+    if engine is None:
+        return files
+    db = DbLineageStore(engine)
+    if not db.ready():
+        return files
+    try:
+        if db.load_dict("L1") is None:
+            legacy = files.load("L1")
+            if legacy is not None:
+                db.save(legacy)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # an unreadable legacy file must not stop the database store
+    return db

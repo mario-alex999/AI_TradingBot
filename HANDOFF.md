@@ -45,7 +45,7 @@ names in `AURUM_AI/config/instruments.yaml`, and `trading_hours` for gap classif
    Details: `AURUM_AI/docs/MARKET_API.md`. (`/market/collect` is intentionally not exposed: collection runs
    in the Module 01 service on the MT5 machine.)
 5. The same branch now also has Module 02 (COT), Module 03 (technical analysis, `python -m aurum.cli analyze`),
-   and the Trade Learning Agent (`python -m aurum.cli learn run --loop`, see
+   and the Trade Learning Agent (runs in the worker's `learning` step every 5 minutes; `python -m aurum.cli learn run` on a PC, see
    `AURUM_AI/docs/TRADE_LEARNING_AGENT.md`).
 6. **Done (2026-11-04):** account and trade data for the dashboard. `python -m aurum.cli sync-account` (and
    `stream-ticks`, every 10 s / 60 s) mirrors the DEMO account from `account_info` + `history_deals_get`, which

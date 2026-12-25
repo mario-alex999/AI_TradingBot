@@ -63,3 +63,32 @@ def load_csv(path: str | Path) -> list[Trade]:
             except (ValueError, KeyError) as exc:
                 raise ValueError(f"{path}, line {i}: {exc}") from exc
     return trades
+
+
+def closed_trades_from_mirror(engine: Any, since: datetime | None = None) -> list[Trade]:
+    """Closed trades from the account mirror (``trade_records``), which the PC collector or the cloud broker feed keeps
+    up to date. Every linked account counts; the ticket is ``<login>:<trade id>`` because position ids are only unique
+    within one broker account. ``since`` filters on the close time."""
+    from sqlalchemy import select
+
+    from aurum.account.db_models import TradeRecord
+    from aurum.database.connection import session_scope
+
+    q = select(TradeRecord).where(TradeRecord.status == "closed", TradeRecord.close_time.is_not(None))
+    if since is not None:
+        q = q.where(TradeRecord.close_time >= since)
+    with session_scope(engine) as s:
+        rows = s.execute(q.order_by(TradeRecord.close_time, TradeRecord.id)).scalars().all()
+        return [Trade(ticket=f"{r.login}:{r.id}", symbol=r.symbol, side=r.side, volume=r.volume or 0.0,
+                      open_time=r.open_time, close_time=r.close_time, open_price=r.open_price or 0.0,
+                      close_price=r.close_price or 0.0, pnl=r.pnl or 0.0, strategy=r.strategy)
+                for r in rows if r.side in ("buy", "sell")]
+
+
+def drop_legacy_seen(trades: list[Trade], seen: Any) -> list[Trade]:
+    """Lineages started before tickets carried the account (``<login>:<id>``) stored the bare id. Skip a trade whose bare
+    id such a lineage has already seen, so carrying a lineage over never counts a trade twice."""
+    legacy = {t for t in seen if ":" not in str(t)}
+    if not legacy:
+        return trades
+    return [t for t in trades if t.ticket.split(":", 1)[-1] not in legacy]

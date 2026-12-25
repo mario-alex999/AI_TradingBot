@@ -16,6 +16,11 @@ Step ``history_merge`` (hourly, and as soon as yesterday is not merged yet): the
 account's closed trades into the bot's overall trade history (aurum/account/history.py). It re-merges the last three
 finished days so trades synced late are included. Reads stored rows only; MT5 is never contacted.
 
+Step ``learning`` (every LEARNING_INTERVAL_SECONDS, default 5 minutes, measured from the lineage's last pass; off with
+LEARNING_ENABLED=false or before migration 0021): the Trade Learning Agent (aurum/learning/runner.py) reads the account
+mirror's closed trades, advances its learn -> trial -> replicate/terminate cycle and stores the lineage in
+``learning_lineages``. It reads trades only and never places, modifies or closes one.
+
 Optional step ``backup_prices``: the cloud backup price feed (aurum/collectors/backup_prices.py), only when
 TWELVE_DATA_API_KEY is set. It fetches nothing while the MT5 PC is sending prices.
 
@@ -71,6 +76,8 @@ class Worker:
         if self._history_merge_due():
             steps.append(("history_merge", self._history_merge))           # each account's day -> the bot's history
         st = self.svc.settings
+        if getattr(st, "learning_enabled", True) and self._learning_due():
+            steps.append(("learning", self._learning))                      # after history_merge, before Module 10
         if getattr(st, "backup_prices_enabled", False) and getattr(st, "twelve_data_api_key", None) is not None:
             steps.insert(0, ("backup_prices", self._backup_prices))         # before schedules, so WF08-01 sees the candles
         from aurum.collectors.broker_feed import enabled as broker_feed_enabled
@@ -129,6 +136,19 @@ class Worker:
 
     def _history_merge(self) -> dict[str, Any]:
         return self._history().merge_recent(self.svc.now())
+
+    def _learning_runner(self) -> Any:
+        from aurum.learning.runner import LearningRunner
+        return LearningRunner(self.svc.repo.engine, self.svc.settings, clock=self.svc.now)
+
+    def _learning_due(self) -> bool:
+        try:
+            return self._learning_runner().due()
+        except Exception:  # noqa: BLE001 - table not migrated yet: nothing to run
+            return False
+
+    def _learning(self) -> dict[str, Any]:
+        return self._learning_runner().run_once()
 
     def _backup_prices(self) -> dict[str, Any]:
         from aurum.collectors.backup_prices import feed_from_settings

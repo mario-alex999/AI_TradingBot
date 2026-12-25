@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Copy, GitBranch, RotateCcw, Search, ShieldCheck, Skull, Sprout } from 'lucide-react';
+import { ArrowRight, GitBranch, RotateCcw, Search, ShieldCheck, Skull, Sprout } from 'lucide-react';
 import { Card, CardBody, CardHeader } from '@/components/common/Card';
 import { Badge, type Tone } from '@/components/common/Badge';
 import { DataSourceBadge } from '@/components/common/DataSourceBadge';
@@ -8,7 +8,6 @@ import { SkeletonRows } from '@/components/common/Skeleton';
 import { useLearningLineage } from '@/hooks/queries';
 import { formatDateTime, formatNumber, relativeTime } from '@/utils/format';
 import { cn } from '@/utils/cn';
-import { toast } from '@/stores/toastStore';
 import type { LearningAgent, LearningAgentStatus, LearningLineage } from '@/types/learning';
 
 const STATUS: Record<LearningAgentStatus, { label: string; tone: Tone }> = {
@@ -22,12 +21,10 @@ const STATUS: Record<LearningAgentStatus, { label: string; tone: Tone }> = {
 const describe = (p: [string, string][] | null | undefined) => (p && p.length ? p.map(([k, v]) => `${k} = ${v}`).join(' and ') : '—');
 const pf = (v: number | null | undefined) => (v === null || v === undefined ? '∞' : v.toFixed(2));
 
-const RUN_CMD = 'python -m aurum.cli learn run --loop';
-
 /** How the cycle works; shown before the backend has a lineage (and always in demo mode). */
 function CycleExplainer({ demo }: { demo: boolean }) {
   const steps = [
-    { icon: Search, title: 'Monitor', body: 'Reads every closed trade from MT5 history (or a CSV) and tags it: instrument, side, session, weekday, strategy, holding time.' },
+    { icon: Search, title: 'Monitor', body: 'Every 5 minutes the backend worker reads each new closed trade of your linked accounts and tags it: instrument, side, session, weekday, strategy, holding time.' },
     { icon: Sprout, title: 'Identify what works', body: 'In the last 100 trades, finds the pattern with the strongest positive edge: ≥20 trades and profit factor ≥1.3.' },
     { icon: RotateCcw, title: 'Repeat on new trades', body: 'Judges that pattern on its next 10 matching trades, never the ones it was found on.' },
     { icon: GitBranch, title: 'Works → replicate', body: 'Creates one child (next generation) that repeats the cycle on the newest trades.' },
@@ -49,27 +46,11 @@ function CycleExplainer({ demo }: { demo: boolean }) {
           </li>
         ))}
       </ol>
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-line-control px-4 py-3">
-        <p className="text-sm text-ink-muted">
-          {demo
-            ? 'Demo mode never shows agent results: they are trading performance, which is never simulated. Switch to backend data once the agent has run.'
-            : 'No lineage yet. Start the agent on the machine that runs the backend:'}
-        </p>
-        <button
-          type="button"
-          onClick={() =>
-            navigator.clipboard
-              ?.writeText(RUN_CMD)
-              .then(() => toast({ tone: 'success', title: 'Command copied' }))
-              .catch(() => toast({ tone: 'warning', title: 'Copy unavailable', description: RUN_CMD }))
-          }
-          className="flex items-center gap-2 rounded-full bg-base-raised px-3 py-1.5 font-mono text-xs text-ink transition hover:bg-line-soft"
-          aria-label={`Copy command: ${RUN_CMD}`}
-        >
-          {RUN_CMD}
-          <Copy className="h-3.5 w-3.5 text-neutral" aria-hidden />
-        </button>
-      </div>
+      <p className="rounded-xl border border-dashed border-line-control px-4 py-3 text-sm text-ink-muted">
+        {demo
+          ? 'Demo mode never shows agent results: they are trading performance, which is never simulated. Switch to backend data once the agent has run.'
+          : 'Not started yet. The backend worker starts the agent on its next learning pass (every 5 minutes) and feeds it every closed trade from then on.'}
+      </p>
     </div>
   );
 }
@@ -236,6 +217,11 @@ export function LearningAgentPanel() {
                 {lin.status === 'running' ? 'Running' : STATUS[lin.status as LearningAgentStatus]?.label ?? lin.status}
               </Badge>
             </div>
+            {lin.progress && (
+              <p className="text-sm text-ink" data-testid="learning-progress">
+                {lin.progress.message}
+              </p>
+            )}
             <nav aria-label="Generations" className="flex flex-wrap items-center gap-2">
               {lin.agents.map((a, i) => (
                 <span key={a.id} className="flex items-center gap-2">

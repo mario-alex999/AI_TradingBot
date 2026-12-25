@@ -221,6 +221,11 @@ class Settings(BaseSettings):
     # days that run midnight to midnight in this zone (IANA name, for example Etc/UTC or Europe/Athens for broker time).
     history_day_timezone: str = "Etc/UTC"
 
+    # Trade Learning Agent: the worker step "learning" feeds it the account mirror's closed trades (trade_records) every
+    # LEARNING_INTERVAL_SECONDS and keeps its lineage in the database (learning_lineages). Read-only towards trading.
+    learning_enabled: bool = True
+    learning_interval_seconds: int = Field(300, ge=60, le=3600)
+
     # Module 10 - monitoring and performance analytics (read-only towards trading). Timestamps stay UTC internally; the
     # reporting timezone only decides trading days, weekdays and hours in reports. Thresholds: a JSON object overriding
     # the alert defaults (see docs/MODULE_10_MONITORING.md), e.g. {"drawdown_pct": 8, "loss_streak": 4}.

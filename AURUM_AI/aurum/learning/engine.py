@@ -43,6 +43,7 @@ class AgentRecord:
     discovery_stats: dict | None = None
     trial_matched: list[Trade] = field(default_factory=list)
     trial_seen: int = 0
+    trial_started_at: datetime | None = None
     failed_trials: int = 0
     rejected: list[Pattern] = field(default_factory=list)
     trials: list[dict] = field(default_factory=list)
@@ -146,6 +147,7 @@ class TradeLearningAgent:
         agent.status = "trialling"
         agent.trial_matched = []
         agent.trial_seen = 0
+        agent.trial_started_at = at
         self._event(agent, at, "discovered",
                     f"What works: {describe(pattern)} — {stats.trades} trades, net {stats.net:,.2f}, "
                     f"profit factor {_pf(stats)}, win rate {stats.win_rate:.0%}.",
@@ -155,6 +157,8 @@ class TradeLearningAgent:
 
     def _advance_trial(self, agent: AgentRecord, t: Trade) -> None:
         assert agent.pattern is not None
+        if agent.trial_started_at is not None and t.close_time < agent.trial_started_at:
+            return  # synced late: it closed before the pattern was found, so it is not a forward (out-of-sample) trade
         agent.trial_seen += 1
         if matches(t, agent.pattern):
             agent.trial_matched.append(t)

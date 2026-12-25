@@ -41,6 +41,7 @@ COMPONENTS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("module_08", "Module 08 - Workflow Orchestration", ("database",)),
     ("n8n", "n8n workflow engine", ()),
     ("module_09", "Module 09 - MT5 Execution", ("database", "module_06", "module_07")),
+    ("learning", "Trade Learning Agent", ("database",)),
 )
 NAMES = {c: n for c, n, _ in COMPONENTS}
 WF08_CORE = ("wf08-01-market-monitoring", "wf08-02-market-analysis", "wf08-03-risk-approval", "wf08-04-execution-handoff")
@@ -104,7 +105,8 @@ class Operations:
         now = utc(self.now())
         checks = {"database": self._database, "module_01": self._m01, "module_02": self._m02, "module_03": self._m03,
                   "module_04": self._m04, "module_05": self._m05, "module_06": self._m06, "module_07": self._m07,
-                  "module_08": self._m08, "n8n": self._n8n, "module_09": self._m09}
+                  "module_08": self._m08, "n8n": self._n8n, "module_09": self._m09,
+                  "learning": self._learning}
         out: dict[str, dict[str, Any]] = {}
         integrations = self._integrations()
         for cid, _, deps in COMPONENTS:
@@ -367,6 +369,31 @@ class Operations:
         if att.get("rejected") and not any(att.get(k) for k in ("placed", "done", "partial")):
             return result("module_09", DEGRADED, "Every broker call in 24 h was refused. " + facts, last, **extra)
         return result("module_09", HEALTHY, facts, last or now, **extra)
+
+    def _learning(self, now: datetime) -> dict[str, Any]:
+        """The Trade Learning Agent: is the worker still feeding it, and where is it in its cycle. It learns only from
+        closed trades, so few trades is not a fault: it reports what it is waiting for."""
+        from aurum.learning.runner import LINEAGE_ID, progress
+        from aurum.learning.store import DbLineageStore
+        if not getattr(self.settings, "learning_enabled", True):
+            return result("learning", MAINTENANCE, "Switched off (LEARNING_ENABLED=false).")
+        store = DbLineageStore(self.engine)
+        if not store.ready():
+            return result("learning", UNKNOWN, "Its table is missing: apply migration 0021_learning_lineage.")
+        lin = store.load(LINEAGE_ID)
+        checked = utc(store.checked_at(LINEAGE_ID))
+        interval = int(getattr(self.settings, "learning_interval_seconds", 300))
+        if lin is None:
+            return result("learning", UNKNOWN, progress(None)["message"])
+        p = progress(lin)
+        extra = {"stage": p["stage"], "trades_observed": lin.trades_observed, "lineage_status": lin.status,
+                 "generations": len(lin.agents), "checked_at": checked}
+        facts = f"{p['message']} Last pass {_ago(checked, now)}; {lin.trades_observed} closed trade(s) observed."
+        if checked is None or (now - checked) > timedelta(seconds=max(interval * 3, 900)):
+            return result("learning", UNAVAILABLE, "The worker has stopped feeding it new trades. " + facts, checked, **extra)
+        if lin.status == "terminated":
+            return result("learning", DEGRADED, facts, checked, **extra)
+        return result("learning", HEALTHY, facts, checked, **extra)
 
     # ------------------------------------------------------------------------------------------------ workflows
     def workflows(self, since: datetime | None = None, workflow_id: str | None = None) -> dict[str, Any]:
