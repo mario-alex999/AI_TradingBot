@@ -228,6 +228,8 @@ class Settings(BaseSettings):
     monitoring_interval_seconds: int = Field(300, ge=60, le=3600)
     monitoring_report_timezone: str = "Africa/Lagos"
     monitoring_alert_thresholds: str | None = None
+    # Market holidays (FX closed): comma-separated MM-DD or YYYY-MM-DD; empty = 12-25,01-01. Freshness is not judged then.
+    monitoring_market_holidays: str | None = None
 
     # Risk monitoring thresholds (percent of equity / counts). Unset = not configured. AURUM places no orders, so these
     # are monitored, not enforced on the broker: a breach raises a risk_limit notification.

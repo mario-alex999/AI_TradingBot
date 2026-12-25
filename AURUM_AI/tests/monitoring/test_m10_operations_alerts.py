@@ -59,6 +59,28 @@ def test_market_hours():
     assert not market_open(datetime(2026, 11, 7, 12, tzinfo=timezone.utc))      # Saturday
 
 
+def test_market_holidays_close_the_market_like_a_weekend():
+    t = lambda d, h, m=0: datetime(2026, 12, d, h, m, tzinfo=timezone.utc)     # noqa: E731
+    assert market_open(t(24, 21, 59))                                           # Christmas Eve session
+    assert not market_open(t(24, 22, 0))                                        # Christmas Day session starts
+    assert not market_open(t(25, 8, 24))                                        # the false alarm of 2026-12-25
+    assert not market_open(t(25, 22, 0))                                        # Friday 22:00: the weekend follows
+    assert not market_open(datetime(2027, 1, 1, 9, tzinfo=timezone.utc))       # New Year's Day
+    assert market_open(t(25, 8), holidays=())                                   # holidays switched off
+    thanksgiving = ("2026-11-26",)                                              # a one-year date, a Thursday
+    assert not market_open(datetime(2026, 11, 26, 15, tzinfo=timezone.utc), holidays=thanksgiving)
+    assert market_open(datetime(2026, 11, 26, 22, 0, tzinfo=timezone.utc), holidays=thanksgiving)   # reopens at 22:00
+
+
+def test_no_stale_price_alarm_on_christmas_and_configurable(w):
+    w.x.h.clock.t = datetime(2026, 12, 25, 8, 24, tzinfo=timezone.utc)
+    tick(w, datetime(2026, 12, 24, 22, 15, tzinfo=timezone.utc))               # last price before the holiday close
+    m = w.svc().ops.modules()
+    assert comp(m, "module_01")["status"] == "HEALTHY" and m["market_open"] is False
+    w.settings.monitoring_market_holidays = "01-01"                              # Christmas no longer a holiday
+    assert comp(w.svc().ops.modules(), "module_01")["status"] == "UNAVAILABLE"
+
+
 def test_stale_prices_matter_only_while_the_market_is_open(w):
     now = w.clock()
     tick(w, now - timedelta(minutes=3))

@@ -83,8 +83,10 @@ from what it stored, not from whether a process answers. Statuses: `HEALTHY`, `D
 | n8n | the Module 08 integration check of n8n passes | that check is degraded or over 2 h old | that check fails |
 | Module 09 | mode `dry_run` or `demo`, nothing unresolved | an unresolved outcome or a critical discrepancy, or every broker call refused | |
 
-Module 09 shows `MAINTENANCE` while `EXECUTION_MODE=off`. Outside market hours (Friday 22:00 to Sunday 22:00 UTC)
-price freshness is not judged. A component whose dependency is unavailable is shown as degraded "upstream unavailable",
+Module 09 shows `MAINTENANCE` while `EXECUTION_MODE=off`. Outside market hours price freshness and run idleness are not
+judged. The market is closed from Friday 22:00 to Sunday 22:00 UTC and on market holidays: by default Christmas Day and
+New Year's Day, each closed from 22:00 UTC the evening before to 22:00 UTC on the day (the FX trading-day rollover).
+`MONITORING_MARKET_HOLIDAYS` replaces the list. A component whose dependency is unavailable is shown as degraded "upstream unavailable",
 and its own alert is not raised. Overall is `HEALTHY` when every component is healthy or in maintenance, `UNAVAILABLE`
 when any is unavailable, else `DEGRADED`. Each pass stores one health record per component (kept 30 days), which the
 reliability view turns into availability. Availability is N/A until a component has been observed for one hour.
@@ -174,6 +176,7 @@ different currencies are never added together.
 | `MONITORING_INTERVAL_SECONDS` | 300 | time between passes (60 to 3600), measured from the last stored health record |
 | `MONITORING_REPORT_TIMEZONE` | Africa/Lagos | day boundaries for daily figures and reports |
 | `MONITORING_ALERT_THRESHOLDS` | none | JSON object overriding the alert thresholds above |
+| `MONITORING_MARKET_HOLIDAYS` | `12-25,01-01` | days the market is closed besides weekends: `MM-DD` every year or `YYYY-MM-DD` once, comma-separated; replaces the default list |
 | `NOTIFY_TELEGRAM_ENABLED`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | (Module 07) | alert notifications reuse the approval alert channel |
 | `RISK_MAX_DAILY_LOSS_PCT` | (Module 06) | the daily-loss alert threshold |
 
@@ -204,10 +207,10 @@ The demo workspace shows a sign-in notice: there is no demo data in Module 10.
 
 ## Tests
 
-`tests/monitoring/` (48 tests): the metric formulas; tracing on the real Module 07 service and Module 09 engine with
+`tests/monitoring/` (50 tests): the metric formulas; tracing on the real Module 07 service and Module 09 engine with
 the scripted mock broker (completed, open, resting, rejected, waiting, blocked ideas; partial fill; inconsistent
 result; untraced trade; DEMO and LIVE apart; currencies never added; deposits excluded from returns; backtest and
-simulation separate; nothing in other modules changes); health checks (stale prices while open and closed, execution
+simulation separate; nothing in other modules changes); health checks (stale prices while open, at weekends and on market holidays, execution
 switched off, unresolved outcome, a crashing check); the alert lifecycle (deduplication, auto-resolve only for
 evaluated rules, cooldown reopen, escalation once, a failed notification recorded once, CRITICAL opens an incident,
 incident transitions); availability; and the API (sign-in, observer cannot act, CSRF, account scope, CSV, no trading
@@ -228,5 +231,8 @@ cleanly, a monitoring pass runs, and the database refuses a second unresolved al
   missed; the gap is reported with the curve.
 * **PDF and native Excel export** are not built (CSV opens in Excel). There is no CLI for Module 10; use the API or the
   worker.
+* **Market holidays** are a fixed list (Christmas Day and New Year's Day by default), not a broker calendar. Early
+  closes and other exchange holidays (for example US30 on US holidays) are not modelled unless added to
+  `MONITORING_MARKET_HOLIDAYS`.
 * **WF08-09** (the n8n watchdog) does not list Module 10 among its services; Module 08's integration registry checks it.
 * Availability targets are working objectives for a single-person demo deployment, not promises.
