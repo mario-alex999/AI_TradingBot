@@ -117,7 +117,7 @@ def test_run_once_records_health_and_the_endpoint_health(w):
     before = svc.health()
     assert before["status"] == "degraded" and "not running" in before["detail"]  # migrated, but never run yet
     out = svc.run_once()
-    assert out["recorded"] == 11 and "trading_rules" not in out
+    assert out["recorded"] == 12 and "trading_rules" not in out
     assert svc.health()["status"] in ("ok", "degraded")
     assert not svc.due(300)
     w.x.h.clock.advance(minutes=6)

@@ -8,7 +8,6 @@ from __future__ import annotations
 import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any, Callable
 
 from sqlalchemy import func, select
@@ -253,20 +252,22 @@ class SystemQueries:
                 "logs": [{"timestamp": _iso(snap.captured_at), "level": "warning", "message": m} for _, _, m in found]}
 
     def _learning(self, now: datetime) -> dict[str, Any]:
-        from aurum.learning.store import LineageStore
-        s = self.settings
-        lin = LineageStore(Path(s.resolve(s.data_dir)) / "learning").load("L1")
+        from aurum.learning.runner import LINEAGE_ID, progress
+        from aurum.learning.store import open_store
+        lin = open_store(self.settings, self.engine).load(LINEAGE_ID)
+        enabled = bool(getattr(self.settings, "learning_enabled", True))
         if lin is None:
-            return {"status": "idle", "lastResult": "No lineage yet: run python -m aurum.cli learn run.", "errorCount": 0,
-                    "configuration": {"enabled": True}}
+            return {"status": "idle" if enabled else "disabled", "lastResult": progress(None)["message"] if enabled
+                    else "Switched off (LEARNING_ENABLED=false).", "errorCount": 0, "configuration": {"enabled": enabled}}
         events = sorted((e for a in lin.agents for e in a.events), key=lambda e: e.at, reverse=True)
         status = {"running": "running", "replicated": "completed", "capped": "completed", "terminated": "failed",
                   "empty": "idle"}.get(lin.status, "unknown")
         cfg = lin.config
         return {"status": status, "lastExecution": _iso(events[0].at) if events else None,
-                "lastResult": events[0].message if events else f"{lin.trades_observed} trades observed.",
+                "lastResult": progress(lin)["message"],
                 "errorCount": sum(a.failed_trials for a in lin.agents),
-                "configuration": {"maxFailedTrials": getattr(cfg, "max_failed_trials", 3), "enabled": True},
+                "configuration": {"maxFailedTrials": getattr(cfg, "max_failed_trials", 3), "enabled": enabled,
+                                  "tradesObserved": lin.trades_observed},
                 "logs": [{"timestamp": _iso(e.at), "level": "warning" if e.kind in ("trial_failed", "terminated") else "info",
                           "message": e.message} for e in events[:8]]}
 

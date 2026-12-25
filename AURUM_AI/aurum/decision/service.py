@@ -103,9 +103,14 @@ class DecisionService:
     @property
     def builder(self) -> ContextBuilder:
         if self._builder is None:
+            from aurum.learning.store import open_store
             lineage = Path(self.settings.resolve(self.settings.data_dir)) / "learning" / "L1.json"
+            try:
+                store = open_store(self.settings, self.engine)
+            except Exception:  # noqa: BLE001 - learning is one optional score input; never block a decision run on it
+                store = None
             self._builder = ContextBuilder(self.cfg, self.technical, IntelligenceAdapter(self.intelligence),
-                                           AccountAdapter(self.engine, self.settings), LearningAdapter(lineage),
+                                           AccountAdapter(self.engine, self.settings), LearningAdapter(lineage, store),
                                            SpreadSource(self.technical.candles), self._specs(), CotPositioning(self.engine))
         return self._builder
 

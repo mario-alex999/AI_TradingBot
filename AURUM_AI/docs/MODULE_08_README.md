@@ -36,7 +36,9 @@ reports Module 09 as not deployed while it is switched off and checks `/executio
 has an MT5 or broker node. The worker's `broker_feed` step (MetaApi) only reads: it sends GET requests to an allowlist of
 read paths. Module 10 (Intelligence & Observability Centre, [MODULE_10_MONITORING.md](MODULE_10_MONITORING.md)) runs inside
 the backend as the worker's `monitoring` step, not in n8n, and only reads; no new n8n workflow was added for it. The
-Module 08 integration registry checks it in-process at `/monitoring/health`. All ten Module 08 workflows, WF08-01 to WF08-10, are built (see the
+Module 08 integration registry checks it in-process at `/monitoring/health`. The Trade Learning Agent
+([TRADE_LEARNING_AGENT.md](TRADE_LEARNING_AGENT.md)) also runs inside the backend, as the worker's `learning` step
+(every 5 minutes, reads closed trades only); no n8n workflow was added for it. All ten Module 08 workflows, WF08-01 to WF08-10, are built (see the
 table below).
 
 ## Built workflows
