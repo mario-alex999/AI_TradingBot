@@ -44,7 +44,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import Any
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
@@ -1393,9 +1393,13 @@ class ExecutionService:
         return jsonable({c.name: getattr(p, c.name) for c in ExecutionProtection.__table__.columns})
 
     def requests(self, status: list[str] | None = None, symbol: str | None = None, kind: str | None = None,
-                 since: datetime | None = None, until: datetime | None = None, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+                 since: datetime | None = None, until: datetime | None = None, limit: int = 100, offset: int = 0,
+                 accounts: list[str] | None = None) -> dict[str, Any]:
+        """``accounts``: only these logins (and requests with no account), for a person limited to some accounts."""
         with self.read() as s:
             q = select(ExecutionRequest)
+            if accounts is not None:
+                q = q.where(or_(ExecutionRequest.account_login.is_(None), ExecutionRequest.account_login.in_(accounts)))
             if status:
                 q = q.where(ExecutionRequest.status.in_([x.upper() for x in status]))
             if symbol:
@@ -1423,9 +1427,12 @@ class ExecutionService:
                                     for t in tr],
                     "attempt": jsonable({c.name: getattr(att, c.name) for c in ExecutionAttempt.__table__.columns}) if att else None}
 
-    def discrepancies(self, include_resolved: bool = False, limit: int = 100) -> dict[str, Any]:
+    def discrepancies(self, include_resolved: bool = False, limit: int = 100,
+                      accounts: list[str] | None = None) -> dict[str, Any]:
         with self.read() as s:
             q = select(ExecutionDiscrepancy)
+            if accounts is not None:
+                q = q.where(or_(ExecutionDiscrepancy.account_login.is_(None), ExecutionDiscrepancy.account_login.in_(accounts)))
             if not include_resolved:
                 q = q.where(ExecutionDiscrepancy.resolved.is_(False))
             rows = s.execute(q.order_by(ExecutionDiscrepancy.last_seen_at.desc()).limit(limit)).scalars().all()
@@ -1474,8 +1481,9 @@ class ExecutionService:
                 "unknown_outcomes": by.get(ST.UNKNOWN, 0) + by.get(ST.MANUAL_REVIEW, 0),
                 "average_latency_ms": round(float(lat), 1) if lat is not None else None, "open_discrepancies": open_disc}
 
-    def account_overview(self) -> dict[str, Any]:
-        """Live account view for the dashboard (read-only broker calls). Never includes credentials."""
+    def account_overview(self, who: Any = None) -> dict[str, Any]:
+        """Live account view for the dashboard (read-only broker calls). Never includes credentials. With ``who``, a
+        person limited to other accounts is told the execution account is not theirs instead of seeing it."""
         if self.mode == "off" and self._broker_factory is None:
             return {"connected": False, "detail": "Execution is switched off (EXECUTION_MODE=off)."}
         try:
@@ -1491,6 +1499,9 @@ class ExecutionService:
         finally:
             b.close()
         login = a.login
+        if who is not None and not who.may_access_account(login):
+            return {"connected": True, "hidden": True,
+                    "detail": "The execution account is not one of your trading accounts, so it is not shown."}
         masked = ("•" * max(0, len(login) - 3)) + login[-3:] if login else ""
         return jsonable({"connected": True, "broker": a.broker, "server": a.server, "account": masked,
                          "allowed": login in self.allowed_logins(), "environment": a.environment, "currency": a.currency,

@@ -19,7 +19,7 @@ Tests use SQLite templates, so they need no database server, network, MT5 or rea
 | File | Tests | Covers |
 |---|---:|---|
 | `test_state_machine.py` | 246 | Every (from, to) pair for approvals and management. Terminal states. Unknown statuses |
-| `test_approval_rules.py` | 25 | The 14 approval checks, BLOCK never approvable, confirmation mismatch, stale evidence or version, multi-person, idempotent retries, forward-only execution results |
+| `test_approval_rules.py` | 27 | The 14 approval checks, BLOCK never approvable, confirmation mismatch, stale evidence or version, multi-person, idempotent retries, forward-only execution results, account scope, two administrators each limited to their own account, `users set-accounts` |
 | `test_intake.py` | 16 | Payload validation, Decimal conversion, SL/TP sides, duplicates, versions, Module 05 normalisation |
 | `test_management_worker_failures.py` | 20 | Management actions and validation, emergency phrase, stop widening, worker ticks, outbox retry and dead letter, email and Telegram retries, `NOTIFY_TELEGRAM_ENABLED` turning Telegram on with one message per alert, `not_configured`, Module 06 outage at handoff |
 | `test_api_security.py` | 14 | Sign-in required, wrong password and lockout, httpOnly cookie and CSRF, idle timeout, logout, observer cannot decide, service token cannot approve even with the scope, structured BLOCK error, camelCase read-only detail, Module 09 contract endpoints and inbound events, management and dashboard endpoints, notifications merge, decision rate limit (429), SSE stream delivers camelCase outbox events |

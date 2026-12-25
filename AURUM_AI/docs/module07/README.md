@@ -44,6 +44,24 @@ approval, re-checked at handoff, becomes an execution request for Module 09.
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Common problems and fixes |
 | [MODULE_07_DELIVERY_REPORT.md](MODULE_07_DELIVERY_REPORT.md) | Final delivery report (sections A–L) |
 
+## Two administrators, each with their own trading account
+
+Each administrator signs in with their own username and is limited to their own MT5 DEMO account. Run on the PC that
+reaches the production database (passwords are asked for at a hidden prompt):
+
+```powershell
+python -m aurum.cli users set-accounts admin --account 492093735          # the existing admin: only their account
+python -m aurum.cli users create <second-admin> --role admin --account <their MT5 login>
+python -m aurum.cli users list                                            # the Accounts column shows each one's account
+```
+
+Each sees only requests, positions, alerts, Module 09 orders and Module 10 analytics for their own account. Trade
+approvals are opened, and orders sent, only for the account Module 06 and Module 09 use (`METAAPI_ACCOUNT_ID`,
+`EXECUTION_ALLOWED_LOGINS`), so the second administrator approves nothing until their account is that account.
+To let them also approve trades on the first account: `users set-accounts <second-admin> --account <their login>
+--account 492093735`. Their own account appears in the dashboard once it is mirrored (MT5 link on the PC, or the
+read-only feed).
+
 ## Quick start (Windows PowerShell, from `AURUM_AI`)
 ```powershell
 .\.venv\Scripts\Activate.ps1

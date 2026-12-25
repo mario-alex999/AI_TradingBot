@@ -108,3 +108,58 @@ def test_only_admin_resolves_an_unknown_outcome(api, x):
     csrf = login(api, "tom")
     r = api.post(f"/api/v1/execution/requests/{rid}/resolve", json={"outcome": "REJECTED", "note": "checked"}, headers=csrf)
     assert r.status_code == 403
+
+
+# ---- two administrators, each limited to their own trading account ---------------------------------------------------
+def two_admins(x):
+    x.h.auth.create_user("ann", PASSWORD, "admin", account_scope=["1001"])       # the execution account
+    x.h.auth.create_user("bea", PASSWORD, "admin", account_scope=["2002"])       # another person's account
+
+
+def test_each_admin_sees_only_their_own_accounts_execution(api, x):
+    two_admins(x)
+    x.approved()
+    x.svc.run_once()
+    rid = x.only()["execution_request_id"]
+    assert x.only()["account_login"] == "1001"
+    login(api, "ann")
+    assert len(api.get("/api/v1/execution/requests").json()["items"]) == 1
+    assert api.get(f"/api/v1/execution/requests/{rid}").status_code == 200
+    assert api.get("/api/v1/execution/account").json()["account"].endswith("001")
+    csrf = login(api, "bea")
+    assert api.get("/api/v1/execution/requests").json()["items"] == []
+    assert api.get(f"/api/v1/execution/requests/{rid}").status_code == 404
+    assert api.post(f"/api/v1/execution/requests/{rid}/cancel", json={"reason": "x"}, headers=csrf).status_code == 404
+    acct = api.get("/api/v1/execution/account").json()
+    assert acct["hidden"] is True and "account" not in acct and "balance" not in acct
+    assert api.get("/api/v1/execution/overview").json()["account"]["hidden"] is True
+    assert x.only()["status"] == "PLACED"                                         # bea changed nothing
+
+
+def test_a_scoped_admin_only_stops_their_own_account(api, x):
+    two_admins(x)
+    csrf = login(api, "bea")
+    ks = "/api/v1/execution/protection/kill-switch"
+    assert api.post(ks, json={"scope": "global", "reason": "x"}, headers=csrf).status_code == 403
+    assert api.post(ks, json={"scope": "symbol", "target": "EURUSD", "reason": "x"}, headers=csrf).status_code == 403
+    assert api.post(ks, json={"scope": "account", "target": "1001", "reason": "x"}, headers=csrf).status_code == 403
+    r = api.post(ks, json={"scope": "account", "target": "2002", "reason": "my account"}, headers=csrf)
+    assert r.status_code == 200, r.text
+    own = r.json()["active"][0]["id"]
+    ann = login(api, "ann")
+    r = api.post(ks, json={"scope": "account", "target": "1001", "reason": "mine"}, headers=ann)
+    theirs = next(p["id"] for p in r.json()["active"] if p["target"] == "1001")
+    assert api.post(f"{ks}/{own}/reset", json={"reason": "x"}, headers=ann).status_code == 403
+    csrf = login(api, "bea")
+    assert api.post(f"{ks}/{theirs}/reset", json={"reason": "x"}, headers=csrf).status_code == 403
+    assert api.post(f"{ks}/{own}/reset", json={"reason": "done"}, headers=csrf).status_code == 200
+
+
+def test_an_unscoped_admin_still_sees_everything(api, x):
+    two_admins(x)
+    x.approved()
+    x.svc.run_once()
+    csrf = login(api, "tom")
+    assert len(api.get("/api/v1/execution/requests").json()["items"]) == 1
+    r = api.post("/api/v1/execution/protection/kill-switch", json={"scope": "global", "reason": "x"}, headers=csrf)
+    assert r.status_code == 200
