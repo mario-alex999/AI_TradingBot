@@ -8,17 +8,35 @@
       "maxDuration": 60,
       "includeFiles": "{aurum/**,config/**,sql/**}",
       "excludeFiles": "{tests/**,docs/**,n8n/**,scripts/**,data/**,logs/**,**/__pycache__/**}"
+    },
+    "api/evaluate.py": {
+      "maxDuration": 300,
+      "includeFiles": "{api/index.py,aurum/**,config/**,sql/**}",
+      "excludeFiles": "{tests/**,docs/**,n8n/**,scripts/**,data/**,logs/**,**/__pycache__/**}"
     }
   },
   "rewrites": [
-    { "source": "/(.*)", "destination": "/api/index.py" }
+    {
+      "source": "/api/v1/orchestration/worker/strategy-evaluation",
+      "destination": "/api/evaluate.py"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/api/index.py"
+    }
   ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Cache-Control", "value": "no-store" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        }
       ]
     }
   ]

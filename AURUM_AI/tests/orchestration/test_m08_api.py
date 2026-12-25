@@ -177,3 +177,22 @@ def test_worker_tick_over_http_needs_a_tick_scoped_service_token(world):
     out = r.json()
     assert set(out["steps"]) >= {"bridge", "deliver", "schedule", "dispatch", "timeouts"} and out["errors"] == []
     assert h.svc.get_execution(x["execution_id"])["status"] != "QUEUED"
+
+
+def test_strategy_evaluation_over_http_needs_a_tick_token_and_is_left_out_of_the_tick(world, monkeypatch):
+    from aurum.orchestration.agent_runs import AgentRuns
+    h, api = world
+    ran = []
+    monkeypatch.setattr(AgentRuns, "evaluation_due", lambda self: "EURUSD")
+    monkeypatch.setattr(AgentRuns, "analysis_due", lambda self: [])
+    monkeypatch.setattr(AgentRuns, "strategy_evaluation", lambda self, symbol=None: ran.append(1) or {"evaluated": "EURUSD"})
+    assert api.post(f"{P}/worker/strategy-evaluation").status_code == 401
+    assert api.post(f"{P}/worker/strategy-evaluation", headers=service(h, ["orchestration:callback"])).status_code == 403
+    tick = api.post(f"{P}/worker/tick", headers=service(h, ["orchestration:tick"])).json()
+    assert "strategy_evaluation" not in tick["steps"] and ran == []           # the 60-second tick never runs it
+    r = api.post(f"{P}/worker/strategy-evaluation", headers=service(h, ["orchestration:tick"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["evaluated"] == "EURUSD" and ran == [1]
+    monkeypatch.setattr(h.svc.settings, "strategy_evaluation_enabled", False)
+    off = api.post(f"{P}/worker/strategy-evaluation", headers=service(h, ["orchestration:tick"])).json()
+    assert off["evaluated"] is None and ran == [1]

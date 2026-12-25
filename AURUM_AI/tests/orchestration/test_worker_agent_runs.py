@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import dataclasses
 import sys
-import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -122,7 +121,7 @@ def test_strategy_evaluation_backtests_one_instrument_ending_at_its_newest_candl
     out = a.strategy_evaluation()
     start, end, symbols = fake.calls[0]
     newest = a.newest_candles()["EURUSD"]
-    assert symbols == ["EURUSD"] and end == newest.replace(minute=0, second=0) and end - start == timedelta(hours=8)
+    assert symbols == ["EURUSD"] and end == newest.replace(minute=0, second=0) and end - start == timedelta(hours=24)
     assert out["evaluated"] == "EURUSD" and out["trades"] == 0
     assert a.evaluation_due() is None                                                       # evaluated just now
     clock.t += timedelta(hours=world.settings.strategy_evaluation_interval_hours)
@@ -131,10 +130,23 @@ def test_strategy_evaluation_backtests_one_instrument_ending_at_its_newest_candl
     assert agent["status"] == "completed" and "EURUSD" in agent["lastResult"] and "simulated trades" in agent["lastResult"]
 
 
-def test_strategy_evaluation_waits_when_the_tick_is_already_busy(world):
-    fake = FakeDecision(world.engine)
-    out = runs(world, Clock(world.last), fake).strategy_evaluation(tick_started=time.monotonic() - 60)
-    assert "deferred" in out and fake.calls == []
+def test_the_worker_can_leave_the_strategy_evaluation_out(h, monkeypatch):
+    monkeypatch.setattr(AgentRuns, "analysis_due", lambda self: [])
+    monkeypatch.setattr(AgentRuns, "evaluation_due", lambda self: "EURUSD")
+    monkeypatch.setattr(AgentRuns, "strategy_evaluation", lambda self: {"evaluated": "EURUSD"})
+    assert "strategy_evaluation" not in Worker(h.svc, strategy_evaluation=False).tick()
+    assert Worker(h.svc).tick()["strategy_evaluation"] == {"evaluated": "EURUSD"}
+
+
+def test_vercel_serves_the_strategy_evaluation_from_its_own_300_second_function():
+    import json
+    root = Path(__file__).resolve().parents[2]
+    cfg = json.loads((root / "vercel.json").read_text())
+    assert cfg["functions"]["api/index.py"]["maxDuration"] == 60
+    assert cfg["functions"]["api/evaluate.py"]["maxDuration"] == 300
+    first = cfg["rewrites"][0]
+    assert first == {"source": "/api/v1/orchestration/worker/strategy-evaluation", "destination": "/api/evaluate.py"}
+    assert "from index import app" in (root / "api" / "evaluate.py").read_text()
 
 
 # ---- the worker runs them (Module 08 harness)
@@ -143,7 +155,7 @@ def test_worker_runs_both_steps_when_due_and_skips_them_when_switched_off(h, mon
     monkeypatch.setattr(AgentRuns, "analysis_due", lambda self: ["EURUSD"])
     monkeypatch.setattr(AgentRuns, "analysis_snapshot", lambda self: seen.append("a") or {"analysed": [{"symbol": "EURUSD"}]})
     monkeypatch.setattr(AgentRuns, "evaluation_due", lambda self: "EURUSD")
-    monkeypatch.setattr(AgentRuns, "strategy_evaluation", lambda self, tick_started=None: seen.append("s") or {"evaluated": "EURUSD"})
+    monkeypatch.setattr(AgentRuns, "strategy_evaluation", lambda self: seen.append("s") or {"evaluated": "EURUSD"})
     out = Worker(h.svc).tick()
     assert out["analysis_snapshot"]["analysed"] and "strategy_evaluation" not in out     # never both in one tick
     order = list(out)

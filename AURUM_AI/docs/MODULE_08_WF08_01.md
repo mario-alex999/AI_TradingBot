@@ -104,11 +104,19 @@ The deployed demo runs without a resident Module 08 worker:
 
 * **API**: Vercel project `aurum-api` (`AURUM_AI/api/index.py`), database on Supabase.
 * **Worker pass over HTTP**: `POST /api/v1/orchestration/worker/tick` runs one worker pass (bridge, deliver, schedules,
-  dispatch, time-outs, health when due, Module 05 signal outcomes every 5 minutes, Module 03 analysis snapshots and the Module 05 rolling strategy evaluation when due (`aurum/orchestration/agent_runs.py`, see [MODULE_08_README.md](MODULE_08_README.md)); with `TWELVE_DATA_API_KEY` set, first the cloud backup price feed, which fetches
+  dispatch, time-outs, health when due, Module 05 signal outcomes every 5 minutes, Module 03 analysis snapshots when due (`aurum/orchestration/agent_runs.py`, see [MODULE_08_README.md](MODULE_08_README.md)); with `TWELVE_DATA_API_KEY` set, first the cloud backup price feed, which fetches
   only while the MT5 PC sends no prices: [BACKUP_PRICES.md](BACKUP_PRICES.md); with `FORK_SYNC_TOKEN` and `FORK_SYNC_REPO` set, last the `fork_sync` step, which merges this repository's deploy branch into the fork Vercel deploys from: `aurum-frontend/DEPLOY_VERCEL.md`). It accepts only service tokens with the `orchestration:tick` scope.
 * **Timer**: Supabase `pg_cron` job `aurum-worker-tick` calls that endpoint every 2 minutes (`*/2 * * * *`) through `pg_net`. Its token is
   read from the Supabase vault (`aurum_tick_token`) at run time. Overlapping passes are safe (claims, leases and unique
   schedule slots).
+* **Strategy evaluation timer**: the tick leaves out the Module 05 strategy evaluation (one instrument's backtest over
+  its last `STRATEGY_EVALUATION_HOURS` of stored history), which takes longer than the tick's 60-second limit. A third
+  `pg_cron` job, `aurum-strategy-evaluation` (`23 * * * *`, hourly), calls
+  `POST /api/v1/orchestration/worker/strategy-evaluation` with the same vault token. `vercel.json` routes that path to
+  its own function, `api/evaluate.py` (the same app, `maxDuration` 300). When no instrument is due it returns at once.
+  Create it with
+  `select cron.schedule('aurum-strategy-evaluation', '23 * * * *', $$ SELECT net.http_post(url := 'https://<api host>/api/v1/orchestration/worker/strategy-evaluation', headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'aurum_tick_token')), body := '{}'::jsonb, timeout_milliseconds := 300000); $$);`
+  and remove it with `select cron.unschedule('aurum-strategy-evaluation');`.
 * **Keep-warm call**: a second `pg_cron` job, `aurum-keep-connection-warm` (`1-59/2 * * * *`), sends
   `GET /api/v1/health` on the odd minutes. Without it, about every second tick failed in `net._http_response` with
   "Error in the HTTP2 framing layer" and never reached the API: `pg_net` reused an HTTP/2 connection that Vercel had

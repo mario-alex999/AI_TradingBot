@@ -36,9 +36,11 @@ Step ``analysis_snapshot`` (when due, default every 15 minutes per instrument wh
 ANALYSIS_SNAPSHOT_ENABLED=false): stores Module 03's multi-timeframe analysis for each enabled instrument, so the Market
 Structure and ICT/SMC agents and Module 10's module_03 health have runs to report. Step ``strategy_evaluation`` (one
 instrument per pass, each once per STRATEGY_EVALUATION_INTERVAL_HOURS, default 24; off with
-STRATEGY_EVALUATION_ENABLED=false): Module 05's backtest of that instrument over its last STRATEGY_EVALUATION_HOURS (default 8) of stored
-history, for the Strategy Evaluation agent (never in the same tick as a snapshot). Both live in aurum/orchestration/agent_runs.py, read stored candles only and
-place nothing.
+STRATEGY_EVALUATION_ENABLED=false): Module 05's backtest of that instrument over its last STRATEGY_EVALUATION_HOURS
+(default 24) of stored history, for the Strategy Evaluation agent. It runs in a resident worker's pass (never in the
+same pass as a snapshot) but not in the hosted HTTP tick, whose 60-second limit it would pass: there an hourly timer calls
+``POST /orchestration/worker/strategy-evaluation``, served by its own function with a 300-second limit. Both live in
+aurum/orchestration/agent_runs.py, read stored candles only and place nothing.
 
 Step ``monitoring`` (every MONITORING_INTERVAL_SECONDS, default 5 minutes, measured from the last stored health record;
 off with MONITORING_ENABLED=false): Module 10 (aurum/monitoring/service.py). Judges each module's health from what it
@@ -67,12 +69,14 @@ log = logging.getLogger(__name__)
 
 
 class Worker:
-    def __init__(self, service: OrchestrationService):
+    def __init__(self, service: OrchestrationService, strategy_evaluation: bool = True):
+        """``strategy_evaluation=False``: leave the strategy backtest to its own call (the hosted tick, which has a
+        60-second limit, does; ``POST /orchestration/worker/strategy-evaluation`` runs it with a 300-second limit)."""
         self.svc = service
+        self.strategy_evaluation = strategy_evaluation
         self._last_health = 0.0
 
     def tick(self, *, force_health: bool = False) -> dict[str, Any]:
-        tick_started = time.monotonic()
         self.svc.ensure_ready()
         out: dict[str, Any] = {}
         steps = [("bridge", self.svc.bridge_sources), ("deliver", self.svc.deliver_due),
@@ -99,9 +103,9 @@ class Worker:
         snapshot = getattr(st, "analysis_snapshot_enabled", False) and self._due(lambda: bool(agents.analysis_due()))
         if snapshot:
             steps.append(("analysis_snapshot", agents.analysis_snapshot))  # after the feeds: it reads their candles
-        # Never both in one tick: together they could pass the hosted 60-second limit.
-        if not snapshot and getattr(st, "strategy_evaluation_enabled", False) and self._due(lambda: bool(agents.evaluation_due())):
-            steps.append(("strategy_evaluation", lambda: agents.strategy_evaluation(tick_started=tick_started)))
+        if (self.strategy_evaluation and not snapshot and getattr(st, "strategy_evaluation_enabled", False)
+                and self._due(lambda: bool(agents.evaluation_due()))):
+            steps.append(("strategy_evaluation", agents.strategy_evaluation))  # never in the same pass as a snapshot
         if getattr(st, "monitoring_enabled", False) and self._monitoring_due():
             steps.append(("monitoring", self._monitoring))                  # after the feeds: it reads what they stored
         from aurum.orchestration.fork_sync import enabled as fork_sync_enabled
