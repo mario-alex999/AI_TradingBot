@@ -70,7 +70,7 @@ def create_app(settings: Settings | None = None, cfg: CotConfig | None = None, e
                intelligence_service: Any = None, ai_review_service: Any = None,
                decision_service: Any = None, risk_service: Any = None, auth_service: Any = None,
                approval_service: Any = None, orchestration_service: Any = None, mt5link_service: Any = None,
-               execution_service: Any = None) -> FastAPI:
+               execution_service: Any = None, monitoring_service: Any = None) -> FastAPI:
     from aurum.database.connection import engine_from_settings
     settings = settings or get_settings()
     cfg = cfg or load_cot_config()
@@ -175,6 +175,13 @@ def create_app(settings: Settings | None = None, cfg: CotConfig | None = None, e
     execution = exec_getter(state, execution_service, approvals_svc)
     app.state.execution_service = execution
     app.include_router(build_exec_router(state, execution), prefix=f"{API_PREFIX}/execution", tags=["execution"])
+    from aurum.api.routes.monitoring import build_routers as build_m10_routers, service_getter as m10_getter
+    monitoring = m10_getter(state, monitoring_service)
+    app.state.monitoring_service = monitoring
+    m10_analytics, m10_monitoring, m10_reports = build_m10_routers(state, monitoring)
+    app.include_router(m10_analytics, prefix=f"{API_PREFIX}/analytics", tags=["analytics"])
+    app.include_router(m10_monitoring, prefix=f"{API_PREFIX}/monitoring", tags=["monitoring"])
+    app.include_router(m10_reports, prefix=f"{API_PREFIX}/reports", tags=["reports"])
     from aurum.api.routes.system import build_router as build_system_router
     app.include_router(build_system_router(state), prefix=API_PREFIX, tags=["system"])
     return app

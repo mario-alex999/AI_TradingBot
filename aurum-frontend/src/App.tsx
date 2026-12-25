@@ -34,6 +34,9 @@ const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
 const ApprovalsPage = lazy(() => import('@/pages/ApprovalsPage'));
 const ApprovalDetailPage = lazy(() => import('@/pages/ApprovalDetailPage'));
 const ExecutionPage = lazy(() => import('@/pages/ExecutionPage'));
+const TradingIntelligencePage = lazy(() => import('@/pages/TradingIntelligencePage'));
+const SystemHealthPage = lazy(() => import('@/pages/SystemHealthPage'));
+const ReportsPage = lazy(() => import('@/pages/ReportsPage'));
 
 export default function App() {
   useApplyTheme();
@@ -69,6 +72,9 @@ export default function App() {
           <Route path="risk" element={<RequirePermission permission="view:risk"><RiskManagementPage /></RequirePermission>} />
           <Route path="backtesting" element={<RequirePermission permission="view:trading"><BacktestingPage /></RequirePermission>} />
           <Route path="performance" element={<RequirePermission permission="view:trading"><PerformancePage /></RequirePermission>} />
+          <Route path="insights" element={<RequirePermission permission="view:trading"><TradingIntelligencePage /></RequirePermission>} />
+          <Route path="system-health" element={<RequirePermission permission="view:dashboard"><SystemHealthPage /></RequirePermission>} />
+          <Route path="reports" element={<RequirePermission permission="view:dashboard"><ReportsPage /></RequirePermission>} />
           <Route path="data" element={<DataCentrePage />} />
           <Route path="agents" element={<RequirePermission permission="view:system"><AgentCentrePage /></RequirePermission>} />
           <Route path="notifications" element={<NotificationsPage />} />

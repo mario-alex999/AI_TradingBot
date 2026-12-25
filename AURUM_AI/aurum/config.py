@@ -221,6 +221,14 @@ class Settings(BaseSettings):
     # days that run midnight to midnight in this zone (IANA name, for example Etc/UTC or Europe/Athens for broker time).
     history_day_timezone: str = "Etc/UTC"
 
+    # Module 10 - monitoring and performance analytics (read-only towards trading). Timestamps stay UTC internally; the
+    # reporting timezone only decides trading days, weekdays and hours in reports. Thresholds: a JSON object overriding
+    # the alert defaults (see docs/MODULE_10_MONITORING.md), e.g. {"drawdown_pct": 8, "loss_streak": 4}.
+    monitoring_enabled: bool = True
+    monitoring_interval_seconds: int = Field(300, ge=60, le=3600)
+    monitoring_report_timezone: str = "Africa/Lagos"
+    monitoring_alert_thresholds: str | None = None
+
     # Risk monitoring thresholds (percent of equity / counts). Unset = not configured. AURUM places no orders, so these
     # are monitored, not enforced on the broker: a breach raises a risk_limit notification.
     risk_max_per_trade_pct: float | None = Field(None, gt=0)

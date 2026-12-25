@@ -1,0 +1,225 @@
+"""Module 10 Engine B: functional module health, the alert lifecycle (dedup, cooldown, auto-resolve, escalation,
+notification failures, automatic incidents) and incident management. Alerts only report; they never trade."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import select
+
+from aurum.database.connection import session_scope
+from aurum.monitoring.alerts import AlertEngine, Finding, MonitoringError
+from aurum.monitoring.operations import market_open
+
+
+def comp(health, cid):
+    return [c for c in health["items"] if c["component"] == cid][0]
+
+
+def tick(w, at):
+    from aurum.database.models import Instrument, MarketTick
+    with session_scope(w.engine) as s:
+        inst = s.execute(select(Instrument).where(Instrument.symbol == "XAUUSD")).scalar()
+        if inst is None:
+            inst = Instrument(symbol="XAUUSD", broker_symbol="XAUUSD", asset_class="metal")
+            s.add(inst)
+            s.flush()
+        s.add(MarketTick(instrument_id=inst.id, ts_utc=at, bid=2000.0, ask=2000.3, broker_symbol="XAUUSD",
+                         mt5_time_msc=int(at.timestamp() * 1000)))
+
+
+def f(rule="drawdown", subject="1001", sev="HIGH", detail="x"):
+    return Finding(rule, subject, "trading", sev, f"{rule} alert", detail, "module_10")
+
+
+class Clock:
+    def __init__(self, t):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class Boom:
+    def send(self, *_a, **_k):
+        raise RuntimeError("telegram is down")
+
+
+class Box:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, _to, subject, body):
+        self.sent.append((subject, body))
+
+
+# ------------------------------------------------------------------------------------------------ module health
+def test_market_hours():
+    assert market_open(datetime(2026, 11, 4, 12, tzinfo=timezone.utc))          # Wednesday
+    assert not market_open(datetime(2026, 11, 7, 12, tzinfo=timezone.utc))      # Saturday
+
+
+def test_stale_prices_matter_only_while_the_market_is_open(w):
+    now = w.clock()
+    tick(w, now - timedelta(minutes=3))
+    assert comp(w.svc().ops.modules(), "module_01")["status"] == "HEALTHY"
+    w.x.h.clock.advance(minutes=30)
+    assert comp(w.svc().ops.modules(), "module_01")["status"] == "DEGRADED"
+    w.x.h.clock.advance(hours=2)
+    m = w.svc().ops.modules()
+    assert comp(m, "module_01")["status"] == "UNAVAILABLE"
+    assert "module_01" in comp(m, "module_03")["upstream_unavailable"] and m["overall"] == "UNAVAILABLE"
+    w.x.h.clock.advance(days=3)                                                   # Saturday: closed, not judged
+    assert comp(w.svc().ops.modules(), "module_01")["status"] == "HEALTHY"
+
+
+def test_execution_switched_off_is_maintenance_and_unresolved_needs_a_person(w):
+    w.settings.execution_mode = "off"
+    assert comp(w.svc().ops.modules(), "module_09")["status"] == "MAINTENANCE"
+    w.settings.execution_mode = "demo"
+    w.x.approved()
+    w.x.broker.ambiguous = True
+    w.x.svc.run_once()
+    c = comp(w.svc().ops.modules(), "module_09")
+    assert c["status"] == "DEGRADED" and c["unresolved"] == 1
+
+
+def test_a_failing_check_is_unknown_not_a_crash(w, monkeypatch):
+    from aurum.monitoring.operations import Operations
+    monkeypatch.setattr(Operations, "_m05", lambda self, now: 1 / 0)
+    assert comp(w.svc().ops.modules(), "module_05")["status"] == "UNKNOWN"
+
+
+def test_run_once_records_health_and_the_endpoint_health(w):
+    svc = w.svc()
+    before = svc.health()
+    assert before["status"] == "degraded" and "not running" in before["detail"]  # migrated, but never run yet
+    out = svc.run_once()
+    assert out["recorded"] == 11 and "trading_rules" not in out
+    assert svc.health()["status"] in ("ok", "degraded")
+    assert not svc.due(300)
+    w.x.h.clock.advance(minutes=6)
+    assert svc.due(300)
+    assert len(svc.health_history(hours=1, component="database")) == 1
+
+
+# ------------------------------------------------------------------------------------------------ alerts
+def test_dedup_auto_resolve_and_cooldown_reopen(w):
+    clk = Clock(w.clock())
+    e = AlertEngine(w.engine, w.settings, clock=clk, channels={})
+    assert e.apply([f()])["created"] == 1
+    assert e.apply([f()])["repeated"] == 1
+    items = e.alerts()["items"]
+    assert len(items) == 1 and items[0]["occurrences"] == 2
+    assert e.apply([], rules_evaluated=["loss_streak"])["resolved"] == 0         # its rule was not checked: kept open
+    assert e.apply([], rules_evaluated=["drawdown"])["resolved"] == 1
+    clk.t += timedelta(minutes=10)
+    assert e.apply([f()])["reopened"] == 1                                       # back within the 30 min cooldown
+    assert len(e.alerts()["items"]) == 1
+    e.apply([], rules_evaluated=["drawdown"])
+    clk.t += timedelta(hours=2)
+    assert e.apply([f()])["created"] == 1                                        # after the cooldown: a new alert
+    assert len(e.alerts()["items"]) == 2
+
+
+def test_unacknowledged_alerts_escalate_once_and_notify(w):
+    clk, box = Clock(w.clock()), Box()
+    e = AlertEngine(w.engine, w.settings, clock=clk, channels={"telegram": box})
+    e.apply([f(sev="MEDIUM")])
+    assert box.sent == []                                                        # MEDIUM is below notify_min_severity
+    clk.t += timedelta(minutes=61)
+    e.apply([f(sev="MEDIUM")])
+    a = e.alerts()["items"][0]
+    assert a["severity"] == "HIGH" and a["escalated_at"] and len(box.sent) == 1
+    assert "never trade" in box.sent[0][1]
+    clk.t += timedelta(minutes=120)
+    e.apply([f(sev="MEDIUM")])
+    assert e.alerts()["items"][0]["severity"] == "HIGH"                          # once only
+
+
+def test_acknowledged_alerts_do_not_escalate(w):
+    clk = Clock(w.clock())
+    e = AlertEngine(w.engine, w.settings, clock=clk, channels={})
+    e.apply([f(sev="MEDIUM")])
+    aid = e.alerts()["items"][0]["id"]
+    e.acknowledge(aid, "tom", "looking")
+    clk.t += timedelta(hours=3)
+    e.apply([f(sev="MEDIUM")])
+    a = e.alert(aid)
+    assert a["severity"] == "MEDIUM" and a["status"] == "ACKNOWLEDGED"
+    assert [ev["action"] for ev in a["events"]][:2] == ["created", "acknowledged"]
+
+
+def test_a_failed_notification_is_recorded_and_not_retried(w):
+    e = AlertEngine(w.engine, w.settings, clock=Clock(w.clock()), channels={"telegram": Boom()})
+    out = e.apply([f(sev="HIGH")])
+    assert out["notify_failed"] == 1
+    e.apply([f(sev="HIGH")])                                                     # repeat: no new send attempt
+    ev = [x["action"] for x in e.alert(e.alerts()["items"][0]["id"])["events"]]
+    assert ev.count("notify_failed") == 1 and "notified" not in ev
+
+
+def test_critical_alert_opens_one_incident_and_people_manage_it(w):
+    e = AlertEngine(w.engine, w.settings, clock=Clock(w.clock()), channels={})
+    e.apply([Finding("component_unavailable", "database", "operations", "CRITICAL", "Database is unavailable", "x",
+                     "database"),
+             Finding("component_unavailable", "module_09", "operations", "CRITICAL", "Execution unavailable", "y",
+                     "module_09")])
+    incs = e.incidents()["items"]
+    assert len(incs) == 2 and all(i["detected_by"] == "auto" for i in incs)
+    inc = [i for i in incs if i["category"] == "database"][0]
+    with pytest.raises(MonitoringError):
+        e.update_incident(inc["incident_id"], "tom", {"status": "CLOSED"})                    # must resolve first
+    with pytest.raises(MonitoringError):
+        e.update_incident(inc["incident_id"], "tom", {"status": "RESOLVED"})                  # notes required
+    e.update_incident(inc["incident_id"], "tom", {"status": "INVESTIGATING", "note": "checking Supabase"})
+    e.update_incident(inc["incident_id"], "tom", {"status": "RESOLVED", "root_cause": "provider_outage",
+                                                  "resolution_notes": "Supabase restarted"})
+    done = e.update_incident(inc["incident_id"], "tom", {"status": "CLOSED"})
+    assert done["status"] == "CLOSED" and "Supabase restarted" in w_report(e, inc)
+    assert len(e.incident(inc["incident_id"])["alerts"]) == 1
+
+
+def w_report(e, inc):
+    return e.incident(inc["incident_id"])["report"]
+
+
+def test_people_resolve_with_a_note_and_suppress(w):
+    clk = Clock(w.clock())
+    e = AlertEngine(w.engine, w.settings, clock=clk, channels={})
+    e.apply([f(), f(subject="2002")])
+    a, b = (i["id"] for i in e.alerts()["items"])
+    with pytest.raises(MonitoringError):
+        e.resolve(a, "tom", "  ")
+    assert e.resolve(a, "tom", "deposit made")["status"] == "RESOLVED"
+    assert e.suppress(b, "tom", 30)["status"] == "SUPPRESSED"
+    clk.t += timedelta(minutes=31)
+    e.apply([f(subject="2002")])
+    assert e.alert(b)["status"] == "OPEN"
+
+
+def test_trading_rules_from_real_account_data(w):
+    w.snapshot(1000, 1000, margin=600.0, margin_level=150.0)
+    for i in range(5):
+        w.position(100 + i, -5.0, opened=w.clock() - timedelta(hours=10 - i), closed=w.clock() - timedelta(hours=9 - i))
+    w.position(999, None, opened=w.clock() - timedelta(hours=1), closed=None)
+    svc = w.svc()
+    svc.run_once()
+    rules = {a["rule_id"] for a in svc.alerts.alerts()["items"]}
+    assert {"margin_level", "loss_streak", "unexpected_position"} <= rules
+    assert "daily_loss" not in rules                                             # 25 of 1000 = 2.5 % < 3 % limit
+
+
+def test_availability_needs_an_hour_of_observation_and_counts_outages(w):
+    from aurum.monitoring.db_models import MonitoringHealthRecord as H
+    now = w.clock()
+    svc = w.svc()
+    with session_scope(w.engine) as s:
+        for minutes, st in ((0, "HEALTHY"), (60, "UNAVAILABLE"), (90, "HEALTHY")):
+            s.add(H(component="module_01", status=st, detail="x", checked_at=now + timedelta(minutes=minutes)))
+    w.x.h.clock.advance(minutes=10)
+    assert [i for i in svc.ops.reliability()["items"] if i["component"] == "module_01"][0]["availability_pct"] is None
+    w.x.h.clock.advance(minutes=110)                                              # 2 h observed, 30 min down
+    r = [i for i in svc.ops.reliability()["items"] if i["component"] == "module_01"][0]
+    assert r["availability_pct"] == 75.0 and r["outages"] == 1 and r["meets_target"] is False
+    assert r["longest_outage_hours"] == 0.5

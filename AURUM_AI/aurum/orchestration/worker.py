@@ -27,6 +27,11 @@ Step ``execution`` (first, every tick): Module 09 (aurum/execution/service.py). 
 checks each again and, only when EXECUTION_MODE=demo, sends it to the allow-listed DEMO account; reconciles uncertain
 outcomes and synchronises the positions it opened. With EXECUTION_MODE=off it only reconciles orders already in flight.
 
+Step ``monitoring`` (every MONITORING_INTERVAL_SECONDS, default 5 minutes, measured from the last stored health record;
+off with MONITORING_ENABLED=false): Module 10 (aurum/monitoring/service.py). Judges each module's health from what it
+stored, records the health history, evaluates the alert rules and writes the previous day's report once. It writes only
+Module 10's own tables and never touches an order, an approval or a risk setting.
+
 Optional step ``fork_sync`` (every tick, after the other steps but health): merges upstream's deploy branch into the fork that Vercel deploys
 from (aurum/orchestration/fork_sync.py), only when FORK_SYNC_TOKEN and FORK_SYNC_REPO are set. GitHub only.
 
@@ -74,6 +79,8 @@ class Worker:
         # Module 09 first: an approved trade should not wait behind the feeds. It returns at once when there is nothing
         # to check, send or reconcile, and stops starting new requests after EXECUTION_BUDGET_SECONDS.
         steps.insert(0, ("execution", self._execution))
+        if getattr(st, "monitoring_enabled", False) and self._monitoring_due():
+            steps.append(("monitoring", self._monitoring))                  # after the feeds: it reads what they stored
         from aurum.orchestration.fork_sync import enabled as fork_sync_enabled
         if fork_sync_enabled(st):
             steps.append(("fork_sync", self._fork_sync))                    # after the feeds: GitHub only
@@ -134,6 +141,19 @@ class Worker:
     def _execution(self) -> dict[str, Any]:
         from aurum.execution.service import ExecutionService
         return ExecutionService(self.svc.repo.engine, self.svc.settings).run_once()
+
+    def _monitoring_service(self) -> Any:
+        from aurum.monitoring.service import MonitoringService
+        return MonitoringService(self.svc.repo.engine, self.svc.settings, clock=self.svc.now)
+
+    def _monitoring_due(self) -> bool:
+        try:
+            return self._monitoring_service().due(int(getattr(self.svc.settings, "monitoring_interval_seconds", 300)))
+        except Exception:  # noqa: BLE001 - Module 10 tables not migrated yet
+            return False
+
+    def _monitoring(self) -> dict[str, Any]:
+        return self._monitoring_service().run_once()
 
     def _fork_sync(self) -> dict[str, Any]:
         from aurum.orchestration.fork_sync import sync_fork

@@ -72,7 +72,7 @@ Each event is a fact read from the records, compared with the last status this w
 * **Why a position closed is not guessed.** "Stop-loss reached" and "take-profit reached" are the broker's facts. The
   account mirror does not supply the reason for a close, so the close is reported without one. For its own positions
   Module 09 reports that the position closed at the broker, also without guessing why.
-* **No trade-state calculation and no action.** The document leaves those to Module 09 and the monitoring module (Module 10, not built);
+* **No trade-state calculation and no action.** The document leaves those to Module 09 and Module 10 ([MODULE_10_MONITORING.md](MODULE_10_MONITORING.md)), which only reports;
   every trade-management action still needs a person's decision in Module 07.
 * **Off switch.** `trade_monitoring.enabled: false` stops the run at step 3 and makes `record` refuse.
 * **Manual runs.** Trigger WF08-07 with `{"dryRun": true}` (records and notifies nothing), or

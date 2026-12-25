@@ -34,7 +34,9 @@ creates and reports whether Module 09 has picked it up (see [MODULE_08_WF08_06.m
 watches the positions Module 07 holds, from Module 09's reports merged with the read-only account mirror; WF08-09
 reports Module 09 as not deployed while it is switched off and checks `/execution/health` once it is on. No workflow
 has an MT5 or broker node. The worker's `broker_feed` step (MetaApi) only reads: it sends GET requests to an allowlist of
-read paths. Module 10 (monitoring) is not built. All ten Module 08 workflows, WF08-01 to WF08-10, are built (see the
+read paths. Module 10 (Intelligence & Observability Centre, [MODULE_10_MONITORING.md](MODULE_10_MONITORING.md)) runs inside
+the backend as the worker's `monitoring` step, not in n8n, and only reads; no new n8n workflow was added for it. The
+Module 08 integration registry checks it in-process at `/monitoring/health`. All ten Module 08 workflows, WF08-01 to WF08-10, are built (see the
 table below).
 
 ## Built workflows
