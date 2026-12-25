@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     metaapi_candle_timeout_seconds: float = Field(4, gt=0, le=60)   # hosted API: per candle request attempt
     metaapi_candle_retries: int = Field(2, ge=0, le=5)                # hosted API: new-connection retries on timeout
     metaapi_feed_standby_seconds: float = Field(180, ge=0, le=86400)  # hosted API: stand by while the PC stored a price this recently (0 = always run)
+    metaapi_history_sync_seconds: float = Field(300, ge=0, le=86400)  # hosted API: read deal history + pending orders at most this often (0 = every pass)
+    metaapi_idle_candle_check_minutes: float = Field(15, ge=0, le=1440)  # hosted API: no new candle for an hour (market closed) -> check this often (0 = every pass)
     metaapi_live_quotes: bool = True                         # quotes/stream read the live MetaApi price (read-only)
     metaapi_live_quote_seconds: float = Field(2, ge=1, le=60)  # at most one live read per this many seconds
 
@@ -95,6 +97,8 @@ class Settings(BaseSettings):
     enabled_instruments: Annotated[list[str], NoDecode] = ["EURUSD", "GBPUSD", "XAUUSD", "US30"]
     enabled_timeframes: Annotated[list[str], NoDecode] = ["D1", "H4", "H1", "M15", "M5"]
     exclude_forming_candle: bool = True
+    collection_db_retries: int = Field(1, ge=0, le=3)           # retry a candle save after the database connection dropped
+    collection_db_retry_delay_seconds: float = Field(2, ge=0, le=30)
     gap_range_multiple: float = Field(8.0, gt=0)
 
     # Paths & logging

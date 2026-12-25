@@ -67,9 +67,15 @@ the gateway from `MARKET_DATA_BACKEND`.
   server. That is why the Twelve Data backup feed ([BACKUP_PRICES.md](BACKUP_PRICES.md)) stays idle while MetaApi
   sends prices.
 * **Cloud feed** (`aurum/collectors/broker_feed.py`, worker step `broker_feed`): on every tick it stores the latest
-  bid/ask, a balance/equity snapshot, the deal history of the last `METAAPI_ACCOUNT_LOOKBACK_DAYS`, and the pending
-  orders. It then runs the normal collection of specs, candles and validation for each instrument that has a new
-  complete M5 candle due. Instruments whose last candle collection failed go last; otherwise the ones whose stored
+  bid/ask and a balance/equity snapshot. The deal history of the last `METAAPI_ACCOUNT_LOOKBACK_DAYS` and the pending
+  orders are read at most every `METAAPI_HISTORY_SYNC_SECONDS` (default 300 s): reading them every minute made MetaApi
+  answer 429 (rate limit) on 2026-12-25, and then the account update failed. A read that failed also waits the full
+  interval. Each history read leaves an `account_history` row in `data_collection_logs` (`success`, or `skipped` with
+  the error), which is how the next pass knows when the last one was. It then runs the normal collection of specs,
+  candles and validation for each instrument that has a new complete M5 candle due. An instrument with no new M5
+  candle for an hour is most likely closed (weekend, holiday, or between sessions); it is checked again only every
+  `METAAPI_IDLE_CANDLE_CHECK_MINUTES` (default 15) instead of on every pass, so MetaApi is not asked for the same
+  unchanged history once a minute. Instruments whose last candle collection failed go last; otherwise the ones whose stored
   candles are oldest go first. So one instrument that MetaApi is slow to answer cannot hold up the others pass after
   pass. Each candle request waits at most `METAAPI_CANDLE_TIMEOUT_SECONDS` and is retried up to
   `METAAPI_CANDLE_RETRIES` times on a new connection. MetaApi's market-data servers sometimes hang on one request and
@@ -122,7 +128,9 @@ the gateway from `MARKET_DATA_BACKEND`.
 | `METAAPI_REQUIRE_INVESTOR` | false | Refuse to connect unless MetaApi confirms the investor (read-only) password |
 | `METAAPI_CLOUD_FEED` | true | Hosted API: run the `broker_feed` worker step |
 | `METAAPI_FEED_STANDBY_SECONDS` | 180 | Hosted API: while the PC collector stored a price within this many seconds, the feed stores no prices or account mirror and fetches only overdue candles; `0` = always run |
-| `METAAPI_ACCOUNT_LOOKBACK_DAYS` | 30 | Deal history window read on each pass |
+| `METAAPI_ACCOUNT_LOOKBACK_DAYS` | 30 | Deal history window read on each history read |
+| `METAAPI_HISTORY_SYNC_SECONDS` | 300 | Hosted API: read the deal history and pending orders at most this often (the balance/equity snapshot is taken on every pass); `0` = every pass |
+| `METAAPI_IDLE_CANDLE_CHECK_MINUTES` | 15 | Hosted API: an instrument whose newest M5 candle is over an hour old is checked for candles only this often; `0` = every pass |
 | `METAAPI_FEED_BUDGET_SECONDS` | 25 | Hosted API: no new instrument's candles are started after this many seconds of a pass |
 | `METAAPI_FEED_DEADLINE_SECONDS` | 40 | Hosted API: no MetaApi request is sent after this many seconds, so the 60 s tick (with the worker's other steps) finishes |
 | `METAAPI_CANDLE_TIMEOUT_SECONDS` | 4 | Hosted API: the longest one try of a candle request may take (a normal answer takes well under 1 s) |

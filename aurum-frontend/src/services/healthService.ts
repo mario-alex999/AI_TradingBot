@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { apiGet, ApiError } from './api';
 import type { HealthStatus } from '@/types/system';
 
-const connection = z.enum(['connected', 'disconnected', 'collecting', 'warning', 'failed', 'unknown']).catch('unknown');
+const connection = z.enum(['connected', 'disconnected', 'market_closed', 'collecting', 'warning', 'failed', 'unknown']).catch('unknown');
 
 /**
  * Accepts either a status word or the AURUM backend's object form

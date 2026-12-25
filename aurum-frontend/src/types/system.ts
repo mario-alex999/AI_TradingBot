@@ -1,6 +1,7 @@
 import type { Timeframe } from './market';
 
-export type ConnectionState = 'connected' | 'disconnected' | 'collecting' | 'warning' | 'failed' | 'unknown';
+/** `market_closed`: no prices are arriving because the market is shut (weekend or market holiday), not a fault. */
+export type ConnectionState = 'connected' | 'disconnected' | 'market_closed' | 'collecting' | 'warning' | 'failed' | 'unknown';
 
 /** Endpoint capabilities advertised by the backend in GET /health. */
 export type Capability =

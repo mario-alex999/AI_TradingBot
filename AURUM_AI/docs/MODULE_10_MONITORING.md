@@ -74,7 +74,7 @@ from what it stored, not from whether a process answers. Statuses: `HEALTHY`, `D
 | Component | Healthy when | Degraded | Unavailable |
 | --- | --- | --- | --- |
 | Database | answers `SELECT 1` within 2 s | slower | no answer |
-| Module 01 | newest price or closed candle at most 15 min old while the market is open | older than 15 min, or a failed collection in 24 h | nothing for over an hour while open |
+| Module 01 | newest price or closed candle at most 15 min old while the market is open | older than 15 min, or a failed collection in 24 h that has not succeeded since (a failure the next collection made good is counted in the detail as "recovered since" and does not degrade) | nothing for over an hour while open |
 | Module 02 | newest COT report at most 13 days old | 14 to 20 days (one release missing) or a failed run in 7 days | over 20 days |
 | Modules 03, 04, 05 | a successful run within the expected interval (03: 6 h, 04: 12 h, 05: three decision-loop intervals, at least 1 h) and at most 20 % failures in 24 h | over 20 % failures, or idle past the interval while the market is open; Module 05 also when every AI review in 24 h was unavailable | no successful run for three intervals while the market is open |
 | Module 06 | assessments succeed | over a fifth of assessments in 24 h ended in ERROR | |

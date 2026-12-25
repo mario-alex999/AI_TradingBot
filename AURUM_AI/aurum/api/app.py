@@ -4,7 +4,7 @@ from __future__ import annotations
 import hmac
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -112,7 +112,10 @@ def create_app(settings: Settings | None = None, cfg: CotConfig | None = None, e
         if db_ok:
             try:
                 from aurum.api.market_queries import MarketQueries
-                feed = MarketQueries(engine).feed_state(settings.collection_interval_seconds)
+                from aurum.monitoring.operations import market_holidays, market_open
+                now = datetime.now(timezone.utc)
+                feed = MarketQueries(engine).feed_state(settings.collection_interval_seconds, now,
+                                                        market_open(now, market_holidays(settings)))
             except Exception:  # noqa: BLE001 - Module 01 tables may be absent on a COT-only database
                 pass
         return camelize({"status": "ok" if db_ok else "degraded", "database": {"ok": db_ok,

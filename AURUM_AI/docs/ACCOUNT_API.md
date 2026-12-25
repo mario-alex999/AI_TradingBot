@@ -61,7 +61,7 @@ accounts and the bot's overall history* below); summary, risk and performance al
 | `GET /risk/overview` | Daily, weekly and max drawdown from equity snapshots. Open risk to each position's stop loss. Exposure as notional % of equity. Configured limits. |
 | `GET /performance/summary?from=&to=&strategy=&instrument=&session=` | Closed-trade metrics, equity curve, monthly returns, and P/L by instrument, session and strategy. Returns `null` when no closed trade matches. |
 | `GET /agents/status` | One entry per agent, with status taken from that module's latest stored run. |
-| `GET /notifications?limit=` | Alerts derived from stored state. Ids are stable between calls. |
+| `GET /notifications?limit=` | Alerts derived from stored state. Ids are stable between calls. A failed collection step (`collection_failure`) that the same step has done successfully since is shown as "Collection recovered for ..." with severity `info` and `read: true`, so it no longer counts as unread; the same goes for a "no data" or "instrument unavailable" data-quality error once that instrument's candles were collected successfully again. "MT5 quotes are not updating" is not raised while the market is closed (weekend or market holiday). |
 
 ### How the numbers are made
 

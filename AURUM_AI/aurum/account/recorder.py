@@ -170,14 +170,21 @@ class AccountRecorder:
                 s.execute(delete(AccountSnapshot).where(AccountSnapshot.id.in_(drop[i:i + 500])))
         return len(drop)
 
-    def sync(self, gateway: Any, lookback_days: int = 90, now: datetime | None = None) -> dict[str, Any]:
-        """One read-only pass: an account snapshot plus the deal history since the last sync (at least ``lookback_days``)."""
+    def sync(self, gateway: Any, lookback_days: int = 90, now: datetime | None = None,
+             history: bool = True) -> dict[str, Any]:
+        """One read-only pass: an account snapshot plus the deal history since the last sync (at least ``lookback_days``)
+        and the pending orders. ``history=False`` takes the snapshot only (the hosted feed reads the history less often,
+        so the broker's API limits are not reached)."""
         now = now or datetime.now(timezone.utc)
         snap = self.record_snapshot(gateway.account_snapshot(), now)
-        counts = self.sync_deals(gateway, lookback_days, now, login=snap["login"])
-        pending = self.sync_orders(gateway, login=snap["login"], now=now)
-        if pending is not None:
-            counts["pending"] = pending
+        counts: dict[str, Any] = {}
+        if history:
+            counts = self.sync_deals(gateway, lookback_days, now, login=snap["login"])
+            pending = self.sync_orders(gateway, login=snap["login"], now=now)
+            if pending is not None:
+                counts["pending"] = pending
+        else:
+            counts["history"] = "not due"
         self.compact(now)
         log.info("Account synced", extra={"equity": snap["equity"], **counts})
         return {"login": snap["login"], "equity": snap["equity"], "currency": snap["currency"], **counts}
