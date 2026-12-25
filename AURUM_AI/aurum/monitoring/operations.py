@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from sqlalchemy import func, select, text
 from sqlalchemy.engine import Engine
@@ -55,9 +55,28 @@ def utc(t: datetime | None) -> datetime | None:
     return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
 
 
-def market_open(now: datetime) -> bool:
+DEFAULT_MARKET_HOLIDAYS = ("12-25", "01-01")   # FX brokers are closed on Christmas Day and New Year's Day
+
+
+def market_holidays(settings: Any) -> tuple[str, ...]:
+    """MONITORING_MARKET_HOLIDAYS: comma-separated MM-DD (every year) or YYYY-MM-DD (one year). Empty = the defaults."""
+    raw = str(getattr(settings, "monitoring_market_holidays", "") or "").strip()
+    if not raw:
+        return DEFAULT_MARKET_HOLIDAYS
+    return tuple(x.strip() for x in raw.split(",") if x.strip())
+
+
+def is_holiday(now: datetime, holidays: Iterable[str]) -> bool:
+    """A holiday closes the market like a weekend day: from 22:00 UTC the evening before to 22:00 UTC on the day (the FX
+    trading day rolls over at 22:00 UTC, so Christmas Day is the session that starts on the 24th at 22:00)."""
+    day = (now + timedelta(hours=2)).date()          # the FX trading day that is running at ``now``
+    return any(h in (day.isoformat(), day.strftime("%m-%d")) for h in holidays)
+
+
+def market_open(now: datetime, holidays: Iterable[str] = DEFAULT_MARKET_HOLIDAYS) -> bool:
+    """Module 08's FX week (Sunday 22:00 to Friday 22:00 UTC) minus the market holidays."""
     from aurum.orchestration.health_watchdog import market_open as m
-    return m(now)
+    return m(now) and not is_holiday(now, holidays)
 
 
 def _ago(at: datetime | None, now: datetime) -> str:
@@ -78,6 +97,9 @@ class Operations:
         self.now = clock or (lambda: datetime.now(timezone.utc))
 
     # ------------------------------------------------------------------------------------------------ module health
+    def _open(self, now: datetime) -> bool:
+        return market_open(now, market_holidays(self.settings))
+
     def modules(self) -> dict[str, Any]:
         now = utc(self.now())
         checks = {"database": self._database, "module_01": self._m01, "module_02": self._m02, "module_03": self._m03,
@@ -108,7 +130,7 @@ class Operations:
             overall = DEGRADED
         counts = {s: sum(1 for i in items if i["status"] == s) for s in (HEALTHY, DEGRADED, UNAVAILABLE, UNKNOWN, MAINTENANCE)}
         return {"checked_at": now, "overall": overall, "counts": counts, "items": items,
-                "market_open": market_open(now), "watchdog": self._watchdog()}
+                "market_open": self._open(now), "watchdog": self._watchdog()}
 
     def _integrations(self) -> dict[str, dict[str, Any]]:
         try:
@@ -163,7 +185,7 @@ class Operations:
         if candle is None and tick is None:
             return result("module_01", UNKNOWN, "No market data has been stored yet.", None, **extra)
         last = max(t for t in (candle, tick) if t)
-        if not market_open(now):
+        if not self._open(now):
             return result("module_01", HEALTHY, "The market is closed, so freshness is not judged. " + facts, last, **extra)
         stale_min = (now - last).total_seconds() / 60
         if stale_min > 60:
@@ -212,10 +234,10 @@ class Operations:
         if last is None:
             return result(cid, UNKNOWN, f"No {what} stored yet.", None, **extra)
         idle = (now - (last_ok or last)).total_seconds() / 3600
-        if market_open(now) and idle > max_idle_hours * 3:
+        if self._open(now) and idle > max_idle_hours * 3:
             return result(cid, UNAVAILABLE, f"No successful {what} for {idle:.0f} h while the market is open. " + facts,
                           last_ok, **extra)
-        if rate > 0.2 or (market_open(now) and idle > max_idle_hours):
+        if rate > 0.2 or (self._open(now) and idle > max_idle_hours):
             return result(cid, DEGRADED, facts, last_ok, **extra)
         return result(cid, HEALTHY, facts, last_ok, **extra)
 
