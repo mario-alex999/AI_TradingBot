@@ -42,6 +42,16 @@ export interface LearningAgent {
   events: LearningEvent[];
 }
 
+/** What the agent is doing now and what it waits for (the backend's plain-words summary). */
+export interface LearningProgress {
+  stage: 'not_started' | 'collecting' | 'searching' | 'trialling' | 'terminated' | 'capped' | 'idle';
+  message: string;
+  have?: number;
+  needed?: number;
+  matched?: number;
+  seen?: number;
+}
+
 export interface LearningLineage {
   id: string;
   status: 'running' | LearningAgentStatus | 'empty';
@@ -60,4 +70,5 @@ export interface LearningLineage {
   activeAgent: string | null;
   agents: LearningAgent[];
   readOnly: boolean;
+  progress?: LearningProgress;
 }

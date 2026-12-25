@@ -39,7 +39,10 @@ the backend as the worker's `monitoring` step, not in n8n, and only reads; no ne
 Module 08 integration registry checks it in-process at `/monitoring/health`. The worker's `analysis_snapshot` and
 `strategy_evaluation` steps also run in the backend, not in n8n, and only call Module 03 and Module 05 as they are; no
 workflow was added for them. Long backtests (weeks of history) are not run by the hosted worker, because each replayed
-hour costs about a second against a 60-second limit: run them with `python -m aurum.cli decide backtest`. All ten Module 08 workflows, WF08-01 to WF08-10, are built (see the
+hour costs about a second against a 60-second limit: run them with `python -m aurum.cli decide backtest`.
+The Trade Learning Agent
+([TRADE_LEARNING_AGENT.md](TRADE_LEARNING_AGENT.md)) also runs inside the backend, as the worker's `learning` step
+(every 5 minutes, reads closed trades only); no n8n workflow was added for it. All ten Module 08 workflows, WF08-01 to WF08-10, are built (see the
 table below).
 
 ## Built workflows

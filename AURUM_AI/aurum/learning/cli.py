@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -14,17 +15,27 @@ from aurum.ui import status as status_word
 
 from .engine import TradeLearningAgent
 from .models import LearningConfig, describe
-from .store import LineageStore, to_dict
+from .sources import drop_legacy_seen
+from .store import DbLineageStore, LineageStore, open_store, to_dict
 
 learn_app = typer.Typer(help="Trade Learning Agent: watch closed trades, learn what works, replicate or terminate. Read-only.")
 
 LINEAGE_ID = "L1"
 
 
-def _store() -> LineageStore:
+def _engine():
     from aurum.config import get_settings
-    s = get_settings()
-    return LineageStore(Path(s.resolve(s.data_dir)) / "learning")
+    from aurum.database.connection import engine_from_settings
+    try:
+        return engine_from_settings(get_settings())
+    except Exception:  # noqa: BLE001 - no database: the JSON file store still works
+        return None
+
+
+def _store() -> LineageStore | DbLineageStore:
+    """The database store (``learning_lineages``) when migration 0021 is applied, else ``data/learning/L1.json``."""
+    from aurum.config import get_settings
+    return open_store(get_settings(), _engine())
 
 
 def _fail(msg: str) -> None:
@@ -59,7 +70,8 @@ def _print_lineage(agent: TradeLearningAgent) -> None:
 
 
 @learn_app.command()
-def run(csv: Optional[Path] = typer.Option(None, "--csv", help="Read closed trades from a CSV export instead of MT5"),
+def run(csv: Optional[Path] = typer.Option(None, "--csv", help="Read closed trades from a CSV export"),
+        mt5: bool = typer.Option(False, "--mt5", help="Read MT5 deal history directly instead of the stored account mirror"),
         days: int = typer.Option(90, "--days", help="MT5 history to read on the first run (later runs continue from the last trade)"),
         loop: bool = typer.Option(False, "--loop", help="Keep monitoring: check for newly closed trades every --interval seconds"),
         interval: int = typer.Option(300, "--interval", min=30),
@@ -85,17 +97,25 @@ def run(csv: Optional[Path] = typer.Option(None, "--csv", help="Read closed trad
                 trades = load_csv(csv)
             except (OSError, ValueError) as exc:
                 _fail(str(exc))
-        else:
+        elif mt5 or not isinstance(store, DbLineageStore):
             from aurum.config import get_settings
             from aurum.gateways import open_gateway
             from aurum.gateways.mt5_gateway import MT5Error
+            settings = get_settings()
             now = datetime.now(timezone.utc)
             since = agent.lineage.last_close_time - timedelta(days=1) if agent.lineage.last_close_time else now - timedelta(days=days)
             try:
-                with open_gateway(get_settings()) as gw:
+                with open_gateway(settings) as gw:
                     trades = gw.closed_trades(since, now)
             except MT5Error as exc:
                 _fail(str(exc))
+            if settings.mt5_login:  # same ticket form as the mirror (<login>:<id>), so no trade is counted twice
+                trades = drop_legacy_seen([replace(t, ticket=f"{settings.mt5_login}:{t.ticket}") for t in trades],
+                                          agent.lineage.seen_tickets)
+        else:
+            from .sources import closed_trades_from_mirror
+            since = agent.lineage.last_close_time - timedelta(days=1) if agent.lineage.last_close_time else None
+            trades = drop_legacy_seen(closed_trades_from_mirror(store.engine, since), agent.lineage.seen_tickets)
         events = agent.observe(trades)
         store.save(agent.lineage)
         for e in events:
@@ -116,7 +136,7 @@ def status(as_json: bool = typer.Option(False, "--json", help="Print the full li
     """Show the current lineage: generations, patterns, trials and recent events."""
     lineage = _store().load(LINEAGE_ID)
     if lineage is None:
-        console.print("[warning]No lineage yet.[/] Run: python -m aurum.cli learn run --csv trades.csv (or without --csv to read MT5 history)")
+        console.print("[warning]No lineage yet.[/] The worker starts it on its next learning pass, or run: python -m aurum.cli learn run")
         return
     if as_json:
         console.print_json(json.dumps(to_dict(lineage), default=str))

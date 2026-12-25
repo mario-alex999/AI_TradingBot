@@ -79,16 +79,25 @@ class NullLearning:
 
 
 class LearningAdapter:
-    """Patterns with finished forward trials, from the Learning Agent's stored lineage."""
+    """Patterns with finished forward trials, from the Learning Agent's stored lineage: the ``learning_lineages`` row when
+    ``store`` is given (the database store), else the JSON file at ``path``."""
 
-    def __init__(self, path: Path):
-        self.path = path
+    def __init__(self, path: Path, store: Any = None):
+        self.path, self.store = path, store
+
+    def _lineage(self) -> dict[str, Any] | None:
+        if self.store is not None and hasattr(self.store, "load_dict"):
+            try:
+                return self.store.load_dict("L1")
+            except Exception:  # noqa: BLE001 - unreadable: no learning input rather than a failed decision run
+                return None
+        try:
+            return json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
 
     def patterns(self) -> list[dict[str, Any]]:
-        try:
-            lineage = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return []
+        lineage = self._lineage() or {}
         return [{"pattern": [tuple(c) for c in t.get("pattern") or []], "passed": bool(t.get("passed"))}
                 for a in lineage.get("agents", []) for t in a.get("trials", [])]
 

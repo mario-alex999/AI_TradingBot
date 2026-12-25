@@ -101,7 +101,7 @@ class MonitoringHealthRecord(Base):
     __tablename__ = "monitoring_health_records"
     __table_args__ = (Index("ix_monitoring_health_component_at", "component", "checked_at"),)
     id: Mapped[int] = mapped_column(BigIntPK, primary_key=True, autoincrement=True)
-    component: Mapped[str] = mapped_column(String(32), nullable=False)          # module_01 ... module_09, database, n8n
+    component: Mapped[str] = mapped_column(String(32), nullable=False)          # module_01 ... module_09, database, n8n, learning
     status: Mapped[str] = mapped_column(String(12), nullable=False)             # HEALTHY | DEGRADED | UNAVAILABLE | UNKNOWN | MAINTENANCE
     detail: Mapped[str | None] = mapped_column(Text)
     latency_ms: Mapped[float | None] = mapped_column(Float)

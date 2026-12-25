@@ -82,8 +82,9 @@ from what it stored, not from whether a process answers. Statuses: `HEALTHY`, `D
 | Module 08 | workflow executions succeed | a failed execution in 24 h or an open dead letter | over half of the executions in 24 h failed |
 | n8n | the Module 08 integration check of n8n passes | that check is degraded or over 2 h old | that check fails |
 | Module 09 | mode `dry_run` or `demo`, nothing unresolved | an unresolved outcome or a critical discrepancy, or every broker call refused | |
+| Trade Learning Agent | the worker's `learning` step looked for new closed trades within three intervals (at least 15 min); the detail says what it waits for (for example "2 of the 100 closed trades it needs") | the lineage terminated itself (a person resets it) | no learning pass for three intervals |
 
-Module 09 shows `MAINTENANCE` while `EXECUTION_MODE=off`. Outside market hours price freshness and run idleness are not
+Module 09 shows `MAINTENANCE` while `EXECUTION_MODE=off`, the Trade Learning Agent while `LEARNING_ENABLED=false`, and `UNKNOWN` before migration 0021 or its first pass. Few closed trades is not a fault: the agent stays `HEALTHY` while it collects them. Outside market hours price freshness and run idleness are not
 judged. The market is closed from Friday 22:00 to Sunday 22:00 UTC and on market holidays: by default Christmas Day and
 New Year's Day, each closed from 22:00 UTC the evening before to 22:00 UTC on the day (the FX trading-day rollover).
 `MONITORING_MARKET_HOLIDAYS` replaces the list. A component whose dependency is unavailable is shown as degraded "upstream unavailable",

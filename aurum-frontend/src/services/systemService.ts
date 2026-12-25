@@ -21,6 +21,9 @@ export function getLearningLineage(opts: RequestOptions): Promise<Sourced<Learni
   return resolveSource(
     opts,
     () => null,
-    async (signal) => (await apiGet<{ lineage: LearningLineage | null }>('/agents/learning', { signal })).lineage,
+    async (signal) => {
+      const body = await apiGet<{ lineage: LearningLineage | null; progress?: LearningLineage['progress'] }>('/agents/learning', { signal });
+      return body.lineage ? { ...body.lineage, progress: body.progress ?? body.lineage.progress } : null;
+    },
   );
 }

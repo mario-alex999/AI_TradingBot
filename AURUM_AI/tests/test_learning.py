@@ -249,7 +249,8 @@ def test_api_serves_the_lineage_without_raw_trade_buffers(tmp_path):
     settings = Settings(_env_file=None, database_url=f"sqlite:///{(tmp_path / 'api.db').as_posix()}",
                         data_dir=tmp_path / "data", log_dir=tmp_path / "logs", mt5_server_timezone="Etc/UTC")
     with TestClient(create_app(settings, cot_cfg(), engine_from_settings(settings))) as c:
-        assert c.get("/api/v1/agents/learning").json() == {"lineage": None}
+        empty = c.get("/api/v1/agents/learning").json()
+        assert empty["lineage"] is None and empty["progress"]["stage"] == "not_started"
         f, agent = Feed(), TradeLearningAgent.start(at=T0)
         agent.observe(f.edge_block(130))
         LineageStore(Path(settings.resolve(settings.data_dir)) / "learning").save(agent.lineage)
@@ -258,3 +259,142 @@ def test_api_serves_the_lineage_without_raw_trade_buffers(tmp_path):
     assert [a["status"] for a in body["agents"]] == ["replicated", "trialling"]
     assert "window" not in body and "trialMatched" not in body["agents"][0]
     assert body["agents"][0]["trials"][0]["passed"] is True
+
+
+# ------------------------------------------------------------------ database store, worker step, Module 10
+@pytest.fixture
+def db(tmp_path):
+    from aurum.config import Settings
+    from aurum.database.connection import engine_from_settings, init_database
+    settings = Settings(_env_file=None, database_url=f"sqlite:///{(tmp_path / 'learn.db').as_posix()}",
+                        data_dir=tmp_path / "data", log_dir=tmp_path / "logs", mt5_server_timezone="Etc/UTC")
+    engine = engine_from_settings(settings)
+    init_database(engine)
+    yield settings, engine
+    engine.dispose()
+
+
+def _mirror(engine, trades, login=111):
+    """Store trades in the account mirror (trade_records), as the PC collector or the cloud broker feed would."""
+    from aurum.account.db_models import TradeRecord
+    from aurum.database.connection import session_scope
+    with session_scope(engine) as s:
+        for t in trades:
+            s.add(TradeRecord(login=login, id=t.ticket, position_id=int(t.ticket.lstrip("T")), symbol=t.symbol,
+                              broker_symbol=t.symbol, side=t.side, status="closed", volume=t.volume, open_time=t.open_time,
+                              open_price=t.open_price, close_time=t.close_time, close_price=t.close_price, pnl=t.pnl))
+
+
+def test_db_store_round_trips_a_lineage(db):
+    from aurum.learning.store import DbLineageStore
+    _, engine = db
+    f, agent = Feed(), TradeLearningAgent.start(at=T0)
+    agent.observe(f.edge_block(130))
+    store = DbLineageStore(engine)
+    assert store.ready() and store.load("L1") is None
+    store.save(agent.lineage)
+    again = TradeLearningAgent(store.load("L1"))
+    assert [a.status for a in again.lineage.agents] == ["replicated", "trialling"]
+    assert again.lineage.active_agent.trial_started_at == agent.lineage.active_agent.trial_started_at
+    assert store.delete("L1") and store.load("L1") is None
+
+
+def test_runner_learns_from_the_account_mirror_and_keeps_its_interval(db):
+    from aurum.learning.runner import LearningRunner
+    settings, engine = db
+    clock = {"now": T0 + timedelta(days=60)}
+    runner = LearningRunner(engine, settings, clock=lambda: clock["now"])
+    assert runner.due()
+    first = runner.run_once()
+    assert first["created"] and first["trades_observed"] == 0 and "0 of the 100" in first["progress"]
+    assert not runner.due()                                    # checked just now
+    f = Feed()
+    _mirror(engine, f.edge_block(100))
+    clock["now"] += timedelta(minutes=6)
+    assert runner.due()
+    out = runner.run_once()
+    assert out["new_trades"] == 100 and "discovered" in out["events"]
+    lin = runner.store.load("L1")
+    assert lin.active_agent.status == "trialling" and all(t.startswith("111:T") for t in lin.seen_tickets)
+    clock["now"] += timedelta(minutes=6)
+    assert runner.run_once()["new_trades"] == 0               # nothing new: same trades are never counted twice
+
+
+def test_a_trade_that_synced_late_is_not_a_forward_trial_trade():
+    f, agent = Feed(), TradeLearningAgent.start(at=T0)
+    early = f.london(1, 30.0)[0]                               # closed before the pattern is found ...
+    agent.observe(f.edge_block(100))
+    g1 = agent.lineage.active_agent
+    assert g1.status == "trialling"
+    agent.observe([early])                                     # ... but only arrives now
+    assert g1.trial_seen == 0 and g1.trial_matched == []
+
+
+def test_file_lineage_carries_over_into_the_database_without_double_counting(db):
+    from pathlib import Path
+
+    from aurum.learning.runner import LearningRunner
+    from aurum.learning.store import DbLineageStore, open_store
+    settings, engine = db
+    f, agent = Feed(), TradeLearningAgent.start(at=T0)
+    trades = f.edge_block(100)
+    agent.observe(trades)                                      # bare tickets (T1...), as an older PC run stored them
+    LineageStore(Path(settings.resolve(settings.data_dir)) / "learning").save(agent.lineage)
+    assert isinstance(open_store(settings, engine), DbLineageStore)
+    assert DbLineageStore(engine).load("L1").trades_observed == 100
+    _mirror(engine, trades)                                    # the mirror has the same trades as <login>:T<n>
+    out = LearningRunner(engine, settings, clock=lambda: T0 + timedelta(days=60)).run_once()
+    assert out["new_trades"] == 0 and out["trades_observed"] == 100
+
+
+def test_module_05_reads_trials_from_the_database(db):
+    from pathlib import Path
+
+    from aurum.decision.adapters import LearningAdapter
+    from aurum.learning.store import DbLineageStore
+    _, engine = db
+    f, agent = Feed(), TradeLearningAgent.start(at=T0)
+    agent.observe(f.edge_block(130))
+    DbLineageStore(engine).save(agent.lineage)
+    pats = LearningAdapter(Path("missing.json"), DbLineageStore(engine)).patterns()
+    assert pats and pats[0]["passed"] is True
+    assert LearningAdapter(Path("missing.json")).patterns() == []
+
+
+def test_module_10_reports_the_agent(db):
+    from aurum.learning.runner import LearningRunner
+    from aurum.monitoring.operations import Operations
+    settings, engine = db
+    now = T0 + timedelta(days=60)
+
+    def comp(at):
+        items = Operations(engine, settings, clock=lambda: at).modules()["items"]
+        return next(i for i in items if i["component"] == "learning")
+
+    assert comp(now)["status"] == "UNKNOWN"                   # never ran
+    LearningRunner(engine, settings, clock=lambda: now).run_once()
+    c = comp(now + timedelta(minutes=1))
+    assert c["status"] == "HEALTHY" and c["stage"] == "collecting" and "0 of the 100" in c["detail"]
+    assert comp(now + timedelta(hours=1))["status"] == "UNAVAILABLE"   # the worker stopped feeding it
+    off = settings.model_copy(update={"learning_enabled": False})
+    assert next(i for i in Operations(engine, off, clock=lambda: now).modules()["items"]
+                if i["component"] == "learning")["status"] == "MAINTENANCE"
+
+
+def test_worker_runs_the_learning_step(db, monkeypatch):
+    from aurum.orchestration.worker import Worker
+    settings, engine = db
+    calls = []
+
+    class Svc:
+        def __init__(self):
+            self.settings = settings
+            self.repo = type("R", (), {"engine": engine})()
+
+        def now(self):
+            return T0 + timedelta(days=60)
+
+    w = Worker(Svc())
+    assert w._learning_due()
+    monkeypatch.setattr("aurum.learning.runner.LearningRunner.run_once", lambda self: calls.append(1) or {"ok": 1})
+    assert w._learning() == {"ok": 1} and calls == [1]
