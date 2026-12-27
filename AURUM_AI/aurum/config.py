@@ -259,6 +259,9 @@ class Settings(BaseSettings):
     monitoring_alert_thresholds: str | None = None
     # Market holidays (FX closed): comma-separated MM-DD or YYYY-MM-DD; empty = 12-25,01-01. Freshness is not judged then.
     monitoring_market_holidays: str | None = None
+    # After the market reopens (Sunday 22:00 UTC or the end of a holiday) freshness is not judged for this many minutes;
+    # afterwards idleness counts from the reopening, not from the last data before the close.
+    monitoring_reopen_grace_minutes: int = Field(30, ge=0, le=720)
 
     # Risk monitoring thresholds (percent of equity / counts). Unset = not configured. AURUM places no orders, so these
     # are monitored, not enforced on the broker: a breach raises a risk_limit notification.

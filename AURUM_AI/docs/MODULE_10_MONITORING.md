@@ -87,7 +87,13 @@ from what it stored, not from whether a process answers. Statuses: `HEALTHY`, `D
 Module 09 shows `MAINTENANCE` while `EXECUTION_MODE=off`, the Trade Learning Agent while `LEARNING_ENABLED=false`, and `UNKNOWN` before migration 0021 or its first pass. Few closed trades is not a fault: the agent stays `HEALTHY` while it collects them. Outside market hours price freshness and run idleness are not
 judged. The market is closed from Friday 22:00 to Sunday 22:00 UTC and on market holidays: by default Christmas Day and
 New Year's Day, each closed from 22:00 UTC the evening before to 22:00 UTC on the day (the FX trading-day rollover).
-`MONITORING_MARKET_HOLIDAYS` replaces the list. A component whose dependency is unavailable is shown as degraded "upstream unavailable",
+`MONITORING_MARKET_HOLIDAYS` replaces the list. When the market reopens (Sunday 22:00 UTC, or 22:00 UTC at the end of
+a holiday) nothing is judged stale for `MONITORING_REOPEN_GRACE_MINUTES` (default 30): the detail says "The market
+reopened N min ago". Afterwards idleness counts from the reopening, not from the last data before the close, so a
+real outage is still reported: with no prices at all Module 01 is degraded 30 min after the reopening and unavailable
+(a HIGH alert, sent to Telegram) after 60 min; Module 05 is degraded after 1 h and unavailable after 3 h; Module 03
+after 6 h and 18 h; Module 04 after 12 h and 36 h. A component's own data from after the reopening is judged normally.
+A component whose dependency is unavailable is shown as degraded "upstream unavailable",
 and its own alert is not raised. Overall is `HEALTHY` when every component is healthy or in maintenance, `UNAVAILABLE`
 when any is unavailable, else `DEGRADED`. Each pass stores one health record per component (kept 30 days), which the
 reliability view turns into availability. Availability is N/A until a component has been observed for one hour.
@@ -178,6 +184,7 @@ different currencies are never added together.
 | `MONITORING_REPORT_TIMEZONE` | Africa/Lagos | day boundaries for daily figures and reports |
 | `MONITORING_ALERT_THRESHOLDS` | none | JSON object overriding the alert thresholds above |
 | `MONITORING_MARKET_HOLIDAYS` | `12-25,01-01` | days the market is closed besides weekends: `MM-DD` every year or `YYYY-MM-DD` once, comma-separated; replaces the default list |
+| `MONITORING_REOPEN_GRACE_MINUTES` | 30 | minutes after the market reopens (weekend or holiday) during which freshness and idleness are not judged (0 to 720; 0 = off); afterwards they count from the reopening |
 | `NOTIFY_TELEGRAM_ENABLED`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | (Module 07) | alert notifications reuse the approval alert channel |
 | `RISK_MAX_DAILY_LOSS_PCT` | (Module 06) | the daily-loss alert threshold |
 
@@ -208,10 +215,11 @@ The demo workspace shows a sign-in notice: there is no demo data in Module 10.
 
 ## Tests
 
-`tests/monitoring/` (50 tests): the metric formulas; tracing on the real Module 07 service and Module 09 engine with
+`tests/monitoring/` (53 tests): the metric formulas; tracing on the real Module 07 service and Module 09 engine with
 the scripted mock broker (completed, open, resting, rejected, waiting, blocked ideas; partial fill; inconsistent
 result; untraced trade; DEMO and LIVE apart; currencies never added; deposits excluded from returns; backtest and
-simulation separate; nothing in other modules changes); health checks (stale prices while open, at weekends and on market holidays, execution
+simulation separate; nothing in other modules changes); health checks (stale prices while open, at weekends and on market holidays, the reopening time and grace period
+after a weekend or holiday with a real outage still reported, execution
 switched off, unresolved outcome, a crashing check); the alert lifecycle (deduplication, auto-resolve only for
 evaluated rules, cooldown reopen, escalation once, a failed notification recorded once, CRITICAL opens an incident,
 incident transitions); availability; and the API (sign-in, observer cannot act, CSRF, account scope, CSV, no trading

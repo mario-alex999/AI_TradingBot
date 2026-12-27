@@ -80,6 +80,30 @@ def market_open(now: datetime, holidays: Iterable[str] = DEFAULT_MARKET_HOLIDAYS
     return m(now) and not is_holiday(now, holidays)
 
 
+DEFAULT_REOPEN_GRACE_MINUTES = 30
+
+
+def market_opened_at(now: datetime, holidays: Iterable[str] = DEFAULT_MARKET_HOLIDAYS) -> datetime | None:
+    """When the market last reopened (after a weekend or a holiday), or None while it is closed. Every opening is at
+    22:00 UTC (the Sunday open and the end of a holiday), so the newest such 22:00 is the reopening."""
+    if not market_open(now, holidays):
+        return None
+    t = now.astimezone(timezone.utc).replace(hour=22, minute=0, second=0, microsecond=0)
+    if t > now:
+        t -= timedelta(days=1)
+    for _ in range(15):                     # a week plus a holiday is the longest run of opening checks needed
+        if not market_open(t - timedelta(seconds=1), holidays):
+            return t
+        t -= timedelta(days=1)
+    return None
+
+
+def reopen_grace(settings: Any) -> timedelta:
+    """MONITORING_REOPEN_GRACE_MINUTES: after a reopening, freshness and idleness are not judged for this long."""
+    v = getattr(settings, "monitoring_reopen_grace_minutes", None)
+    return timedelta(minutes=DEFAULT_REOPEN_GRACE_MINUTES if v is None else max(int(v), 0))
+
+
 def _ago(at: datetime | None, now: datetime) -> str:
     if at is None:
         return "never"
@@ -100,6 +124,23 @@ class Operations:
     # ------------------------------------------------------------------------------------------------ module health
     def _open(self, now: datetime) -> bool:
         return market_open(now, market_holidays(self.settings))
+
+    def _reopened(self, now: datetime) -> datetime | None:
+        return market_opened_at(now, market_holidays(self.settings))
+
+    def _since(self, last: datetime | None, now: datetime) -> tuple[datetime | None, str | None]:
+        """The time idleness is counted from, and a note when the market reopened recently. Data from before a weekend
+        or holiday is not "missing": the clock starts at the reopening. During the grace period after it, nothing
+        is judged (the note says so); afterwards a module is idle only for the time since the reopening."""
+        opened = self._reopened(now)
+        if opened is None or (last is not None and last >= opened):
+            return last, None
+        grace = reopen_grace(self.settings)
+        mins = int((now - opened).total_seconds() // 60)
+        if now - opened < grace:
+            return None, (f"The market reopened {mins} min ago; freshness is judged once the "
+                          f"{int(grace.total_seconds() // 60)} min grace period after the reopening has passed. ")
+        return opened, None
 
     def modules(self) -> dict[str, Any]:
         now = utc(self.now())
@@ -194,7 +235,10 @@ class Operations:
         last = max(t for t in (candle, tick) if t)
         if not self._open(now):
             return result("module_01", HEALTHY, "The market is closed, so freshness is not judged. " + facts, last, **extra)
-        stale_min = (now - last).total_seconds() / 60
+        since, grace_note = self._since(last, now)
+        if grace_note:
+            return result("module_01", HEALTHY, grace_note + facts, last, **extra)
+        stale_min = (now - since).total_seconds() / 60
         if stale_min > 60:
             return result("module_01", UNAVAILABLE, "No price or candle stored for over an hour while the market is open. "
                           + facts, last, **extra)
@@ -240,7 +284,10 @@ class Operations:
         extra = {"runs_24h": total, "failed_24h": failed, "failure_rate": round(rate, 4) if total else None}
         if last is None:
             return result(cid, UNKNOWN, f"No {what} stored yet.", None, **extra)
-        idle = (now - (last_ok or last)).total_seconds() / 3600
+        since, grace_note = self._since(last_ok or last, now) if self._open(now) else (last_ok or last, None)
+        if grace_note:
+            return result(cid, HEALTHY if rate <= 0.2 else DEGRADED, grace_note + facts, last_ok, **extra)
+        idle = (now - since).total_seconds() / 3600                     # type: ignore[operator]
         if self._open(now) and idle > max_idle_hours * 3:
             return result(cid, UNAVAILABLE, f"No successful {what} for {idle:.0f} h while the market is open. " + facts,
                           last_ok, **extra)

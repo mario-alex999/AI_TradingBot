@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from aurum.database.connection import session_scope
 from aurum.monitoring.alerts import AlertEngine, Finding, MonitoringError
-from aurum.monitoring.operations import market_open
+from aurum.monitoring.operations import market_open, market_opened_at
 
 
 def comp(health, cid):
@@ -93,6 +93,51 @@ def test_stale_prices_matter_only_while_the_market_is_open(w):
     assert "module_01" in comp(m, "module_03")["upstream_unavailable"] and m["overall"] == "UNAVAILABLE"
     w.x.h.clock.advance(days=3)                                                   # Saturday: closed, not judged
     assert comp(w.svc().ops.modules(), "module_01")["status"] == "HEALTHY"
+
+
+def test_market_reopening_time():
+    t = lambda d, h, m=0: datetime(2026, 12, d, h, m, tzinfo=timezone.utc)     # noqa: E731
+    assert market_opened_at(t(27, 21, 59)) is None                              # Sunday before the open
+    assert market_opened_at(t(27, 22, 0)) == t(27, 22)                        # the Sunday open after Christmas
+    assert market_opened_at(t(30, 12)) == t(27, 22)                             # Wednesday: still the same week
+    assert market_opened_at(t(21, 12)) == t(20, 22)                             # an ordinary Monday
+    thanksgiving = ("2026-11-26",)
+    reopen = datetime(2026, 11, 26, 22, tzinfo=timezone.utc)
+    assert market_opened_at(datetime(2026, 11, 27, 9, tzinfo=timezone.utc), holidays=thanksgiving) == reopen
+
+
+def test_no_false_alarm_when_the_market_reopens(w):
+    """2026-12-27 22:00 UTC: modules 01, 03 and 05 became UNAVAILABLE seconds after the reopening because their last data
+    was from before Christmas. Within the grace period nothing is judged; afterwards idleness counts from the reopening."""
+    clock = w.x.h.clock
+    tick(w, datetime(2026, 12, 24, 21, 55, tzinfo=timezone.utc))               # last price before the holiday close
+    clock.t = datetime(2026, 12, 27, 22, 0, 9, tzinfo=timezone.utc)
+    ops = w.svc().ops
+    m = ops.modules()
+    assert m["market_open"] is True
+    assert comp(m, "module_01")["status"] == "HEALTHY" and "reopened 0 min ago" in comp(m, "module_01")["detail"]
+    last = datetime(2026, 12, 25, 0, 5, tzinfo=timezone.utc)                    # Module 05's last run before the close
+    judge = lambda: ops._judge_runs("module_05", "decision run", last, 0, 0, last, clock(), 1)   # noqa: E731
+    assert judge()["status"] == "HEALTHY"
+    assert not [x for x in m["items"] if x["status"] == "UNAVAILABLE"]
+    clock.t = datetime(2026, 12, 27, 22, 40, tzinfo=timezone.utc)               # grace over, 40 min without prices
+    assert comp(ops.modules(), "module_01")["status"] == "DEGRADED"
+    assert judge()["status"] == "HEALTHY"                                       # 40 min idle is within 1 h
+    clock.t = datetime(2026, 12, 27, 23, 1, tzinfo=timezone.utc)                # still nothing an hour after the open
+    assert comp(ops.modules(), "module_01")["status"] == "UNAVAILABLE"          # a real outage is still reported
+    assert judge()["status"] == "DEGRADED"
+    clock.t = datetime(2026, 12, 28, 1, 1, tzinfo=timezone.utc)
+    assert judge()["status"] == "UNAVAILABLE"
+    tick(w, datetime(2026, 12, 28, 1, 0, tzinfo=timezone.utc))
+    assert comp(ops.modules(), "module_01")["status"] == "HEALTHY"              # fresh data: back to normal judging
+
+
+def test_reopen_grace_is_configurable(w):
+    tick(w, datetime(2026, 12, 24, 21, 55, tzinfo=timezone.utc))
+    w.x.h.clock.t = datetime(2026, 12, 27, 22, 20, tzinfo=timezone.utc)
+    assert comp(w.svc().ops.modules(), "module_01")["status"] == "HEALTHY"
+    w.settings.monitoring_reopen_grace_minutes = 0                              # no grace: 20 min stale -> degraded
+    assert comp(w.svc().ops.modules(), "module_01")["status"] == "DEGRADED"
 
 
 def test_execution_switched_off_is_maintenance_and_unresolved_needs_a_person(w):
