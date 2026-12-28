@@ -27,6 +27,9 @@ class ExpiryPolicy(_Strict):
     min_minutes: int = Field(2, ge=1)
     max_minutes: int = Field(1440, ge=1)
     honour_idea_expiry: bool = True
+    # keep the request open until the trade idea itself expires (capped at max_minutes), instead of the per-timeframe
+    # window: a setup is usually found well before price reaches its entry, so this leaves time to approve while away
+    until_idea_expiry: bool = False
     expiring_soon_minutes: int = Field(2, ge=0)
 
     @field_validator("by_timeframe", "by_symbol", "by_strategy")
@@ -49,6 +52,12 @@ class ReviewPolicy(_Strict):
     market_data_max_age_seconds: int = Field(120, ge=5)
     # close an open request (INVALIDATED, with the reason) once the price reaches its stop-loss or take-profit
     close_when_price_passes_levels: bool = True
+    # when a person approves and the risk assessment is older than risk_max_age_seconds, ask Module 06 again at that
+    # moment instead of refusing; if the size, risk or warnings changed, nothing is approved and the new values are shown
+    auto_revalidate_on_approve: bool = False
+    # remind the reviewers once when the price comes within this fraction of the stop distance of the entry while the
+    # request is still open (0 = off)
+    near_entry_alert_fraction: Decimal = Field(Decimal(0), ge=0, le=5)
     require_comment_on_approve: bool = False
     rejection_reason_required: bool = True
     rejection_reasons: list[str] = Field(default_factory=lambda: ["trader_discretion", "other"])
@@ -110,6 +119,14 @@ class Policy(_Strict):
 
     def expires_at(self, now: datetime, timeframe: str, symbol: str, strategy: str, idea_expires_at: datetime | None,
                    high_volatility: bool = False) -> tuple[datetime, str]:
+        e = self.expiry
+        if e.until_idea_expiry and idea_expires_at is not None:
+            limit = min(e.max_minutes, e.high_volatility_minutes) if high_volatility and e.high_volatility_minutes \
+                else e.max_minutes
+            cap = now + timedelta(minutes=limit)
+            if idea_expires_at <= cap:
+                return idea_expires_at, "the trade idea's own expiry (policy: open until the setup expires)"
+            return cap, f"policy: at most {limit} min"
         window = self.expiry_window(timeframe, symbol, strategy, high_volatility)
         policy_end = now + timedelta(minutes=window)
         if self.expiry.honour_idea_expiry and idea_expires_at is not None and idea_expires_at < policy_end:

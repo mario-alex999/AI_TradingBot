@@ -13,7 +13,7 @@ Code: `aurum/approvals/telegram.py`, routes `aurum/api/routes/telegram.py`, tabl
   account 486472520 receives only that account's requests; a login limited to 492093735 never sees them.
 * A person with a linked chat gets their own message in that chat. Everyone without a link keeps the shared chat
   (`TELEGRAM_CHAT_ID`), which still gets one message per notification. Module 10 alerts still go to the shared chat only.
-* New approval requests and "expiring soon" reminders show the full trade: direction, symbol, strategy and timeframe,
+* New approval requests, "Price near entry" reminders and "expiring soon" reminders show the full trade: direction, symbol, strategy and timeframe,
   account, entry, stop-loss, take-profit, size, risk amount and %, R:R, Module 06 decision and warnings, AI confidence,
   expiry, and a link to the full evidence in the dashboard. Other notifications (approved, rejected, expired, sent to
   execution, invalidated) arrive as plain messages.
@@ -85,5 +85,6 @@ account's trades with buttons while unlinked people share one message and anothe
 approve takes two presses and is recorded as a Telegram decision; a changed trade is not approved; stale market data is
 refused by Module 07; reject with a reason; presses from another Telegram user, another chat or another account's admin
 decide nothing; no buttons without the webhook secret; REVIEW warnings shown and acknowledged; unlink from Telegram and
-from the dashboard; webhook secret, sign-in, CSRF and service-token rules over HTTP. Dashboard:
+from the dashboard; webhook secret, sign-in, CSRF and service-token rules over HTTP; a tap 40 minutes late approves
+after a fresh Module 06 check (`auto_revalidate_on_approve`); the "Price near entry" reminder comes with buttons. Dashboard:
 `aurum-frontend/src/test/telegram.test.tsx`.

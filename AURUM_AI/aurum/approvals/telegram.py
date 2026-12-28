@@ -41,7 +41,7 @@ from aurum.auth.service import Principal
 
 log = logging.getLogger("aurum.telegram")
 API = "https://api.telegram.org"
-BUTTON_EVENTS = frozenset({"approval.requested", "approval.expiring_soon"})
+BUTTON_EVENTS = frozenset({"approval.requested", "approval.expiring_soon", "approval.near_entry"})
 
 
 class TelegramError(Exception):
@@ -269,8 +269,9 @@ class TelegramService:
                 except Exception:  # noqa: BLE001 - fall back to the plain message
                     v = None
                 if v is not None:
-                    heading = ("Trade waiting for your approval" if event_type == "approval.requested"
-                               else "Expiring soon, still waiting for your approval")
+                    heading = {"approval.requested": "Trade waiting for your approval",
+                               "approval.near_entry": "Price is near the entry, still waiting for your approval"}.get(
+                        event_type, "Expiring soon, still waiting for your approval")
                     if v["status"] not in ("PENDING", "UNDER_REVIEW"):
                         heading = f"{title} (now {v['status']})"
                     text = request_text(v, getattr(self.s, "aurum_dashboard_url", None), heading)

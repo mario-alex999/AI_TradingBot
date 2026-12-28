@@ -277,3 +277,42 @@ def test_review_warnings_are_shown_and_acknowledged_by_confirm(h, tg):
     assert out["action"] == "approved"
     with h.svc.repo.read() as s:
         assert s.execute(select(ApprovalDecision.acknowledged_warnings)).scalar_one() == ["R031"]
+
+
+def test_late_tap_approves_after_a_fresh_module06_check(h, tg):
+    """Pressing Approve 40 minutes after the request arrived: with review.auto_revalidate_on_approve the risk check is
+    redone at that moment instead of the approval being refused for an assessment older than 300 s."""
+    svc, bot = tg
+    with h.svc.repo.write() as s:
+        p, _ = h.svc._policy(s)
+    p = p.model_copy(deep=True)
+    p.review.auto_revalidate_on_approve = True
+    p.expiry.until_idea_expiry = True
+    h.svc.update_policy({"policy": p.dump(), "reason": "Early approval test"}, h.users["alice"], None)
+    link_clinton(h, svc)
+    aid = clinton_trade(h)
+    h.clock.advance(minutes=40)
+    press(svc, f"a:{aid}")
+    confirm = bot.sent("editMessageText")[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    out = press(svc, confirm)
+    assert out["action"] == "approved" and out["status"] == "EXECUTION_PENDING"
+
+
+def test_near_entry_reminder_comes_with_buttons(h, tg):
+    from decimal import Decimal
+
+    from test_price_levels import FakePrices
+    svc, bot = tg
+    with h.svc.repo.write() as s:
+        p, _ = h.svc._policy(s)
+    p = p.model_copy(deep=True)
+    p.review.near_entry_alert_fraction = Decimal("0.5")
+    h.svc.update_policy({"policy": p.dump(), "reason": "Near-entry reminder test"}, h.users["alice"], None)
+    h.svc.prices = FakePrices(h)
+    link_clinton(h, svc)
+    aid = clinton_trade(h)
+    h.svc.prices.bid, h.svc.prices.ask = Decimal("1.10050"), Decimal("1.10060")
+    assert h.svc.expire_due()["near_entry"] == 1
+    Worker(h.svc, h.settings, channels={}, telegram=svc).deliver_notifications()
+    mine = [m for m in bot.sent() if m["chat_id"] == CLINTON_TG and "near the entry" in m["text"]]
+    assert len(mine) == 1 and mine[0]["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == f"a:{aid}"

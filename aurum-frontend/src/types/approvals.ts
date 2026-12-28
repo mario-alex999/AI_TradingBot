@@ -279,12 +279,14 @@ export interface ModifyBody {
 export interface ApprovalPolicyView {
   version: number;
   policy: {
-    expiry: { byTimeframe: Record<string, number>; minMinutes: number; maxMinutes: number; expiringSoonMinutes: number; honourIdeaExpiry: boolean };
+    expiry: { byTimeframe: Record<string, number>; minMinutes: number; maxMinutes: number; expiringSoonMinutes: number; honourIdeaExpiry: boolean; untilIdeaExpiry?: boolean };
     review: {
       riskReviewPolicy: 'acknowledge' | 'block';
       riskMaxAgeSeconds: number;
       marketDataMaxAgeSeconds: number;
       closeWhenPricePassesLevels?: boolean;
+      autoRevalidateOnApprove?: boolean;
+      nearEntryAlertFraction?: string;
       rejectionReasons: string[];
       requireCommentOnApprove: boolean;
       multiPerson: { enabled: boolean; requiredApprovals: number };

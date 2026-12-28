@@ -576,6 +576,29 @@ def test_symbol_kill_switch_cancels_only_that_symbol(x):
     assert x.only()["status"] == ST.PLACED and len(x.broker.pending) == 1
 
 
+def test_module06_lock_after_approval_cancels_the_resting_order(x):
+    _placed(x)
+    x.h.risk.locks = [{"scope": "account", "scope_value": "1001", "reason": "Daily loss limit reached (test)"}]
+    x.svc.run_once()
+    row = x.only()
+    assert row["status"] == ST.CANCELLED and "Module 06 locked" in row["message"] and x.broker.pending == []
+
+
+def test_module06_lock_on_another_account_or_symbol_leaves_the_order(x):
+    _placed(x)
+    x.h.risk.locks = [{"scope": "account", "scope_value": "2002", "reason": "other account"},
+                      {"scope": "instrument", "scope_value": "GBPUSD", "reason": "other symbol"}]
+    x.svc.run_once()
+    assert x.only()["status"] == ST.PLACED and len(x.broker.pending) == 1
+
+
+def test_module06_unreachable_leaves_the_resting_order(x):
+    _placed(x)
+    x.h.risk.unavailable = True
+    x.svc.run_once()
+    assert x.only()["status"] == ST.PLACED and len(x.broker.pending) == 1
+
+
 def test_take_profit_reached_first_cancels(x):
     _placed(x)
     x.broker.prices["EURUSD"] = (Decimal("1.10520"), Decimal("1.10530"))

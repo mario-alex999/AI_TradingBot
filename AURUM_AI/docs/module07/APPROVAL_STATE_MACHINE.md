@@ -78,6 +78,11 @@ The refusal is audited as `approve.refused`.
     older than that, the time of the live broker price (MetaApi `current-price`, read-only) counts if it is newer, so a
     short pause in the price feed does not block an approval. The same limit applies to the live price; one more than
     2 minutes in the future is ignored. The handoff check uses the same rule.
+    With `review.auto_revalidate_on_approve: true`, an assessment older than `risk_max_age_seconds` is not a refusal:
+    Module 07 asks Module 06 for a fresh assessment at the moment the person approves (from the dashboard or Telegram)
+    and then runs every check here against it. The person's confirmed values are carried over only from the version they
+    saw, so a changed size or maximum risk fails check 11, a new warning must be acknowledged (9), and `BLOCK`/`ERROR`
+    can never be approved (8). Nothing is approved in those cases and the new values are shown.
 11. The `confirmation` matches the current symbol, direction, entry, stop-loss, take-profit, position size and maximum
     risk exactly. Numbers are compared as decimals.
 12. The person has not already decided on this request (`409 ALREADY_DECIDED`). With multi-person policy, the request
@@ -126,6 +131,18 @@ every 3 seconds while the request is open and disables **Approve** with the reas
 symbol override, the strategy override and the high-volatility override. The result is clamped to
 `[min_minutes, max_minutes]`. If the idea has its own earlier expiry, that wins. The worker expires due requests and
 sends an "expiring soon" notification `expiring_soon_minutes` before the deadline.
+
+With `expiry.until_idea_expiry: true` (set in `config/approvals.yaml` and in the live policy since version 2) the
+timeframe windows are not used: the request stays open until the trade idea itself expires (Module 05's
+`expiry_candles`, about 2 hours for an M15 setup and 8 hours for an H1 setup), capped at `max_minutes` and at
+`high_volatility_minutes` when that applies. A setup is usually found well before price reaches its entry, so this leaves
+time to approve while away from the device. After approval Module 09 places the limit order at once and it rests at the
+broker until the entry fills or it is cancelled (docs/MODULE_09_EXECUTION.md, "Resting limit orders"); the request
+still closes early when the price reaches the stop-loss or take-profit first.
+
+`review.near_entry_alert_fraction` (0.5 in the seed; 0 = off): while a request is open, the reviewers get one
+"Price near entry" reminder (high priority; with Approve/Reject buttons in a linked Telegram chat) when the price comes
+within that fraction of the stop distance of the entry (ask for a BUY, bid for a SELL). It changes no request.
 
 ## Rejection and modification
 - **Reject** needs a `reasonCode` from `review.rejection_reasons`. `other` also needs a comment. The rejection is written

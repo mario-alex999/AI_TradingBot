@@ -126,6 +126,7 @@ On every pass Module 09 looks at each resting order (`PLACED`):
 | A filling deal but no open position | `FILLED`, position already closed (stop or target hit between passes). |
 | The trade idea expired or was withdrawn, or the order reached its expiry | Cancelled at the broker → `CANCELLED`. |
 | A global, account or symbol kill switch (Stop execution) covers it | Cancelled at once, when the switch is turned on, not on the next pass. |
+| Module 06 has an active lock covering it (global, this account, or this instrument; for example the daily loss limit) | Cancelled on the next pass: Module 06 would no longer allow the trade. If Module 06 cannot be asked, the order is left and its other conditions still apply. |
 | The take-profit was reached before the entry filled | Cancelled: the setup has played out without this trade. |
 | A person pressed **Cancel limit order** on the Trade Execution page | Cancelled, recorded with their name and reason. |
 | `EXECUTION_MODE` is no longer `demo` | Cancelled. |
@@ -335,7 +336,7 @@ python -m aurum.cli execution account     # live demo account (login masked)
 ## Tests
 
 `tests/execution/test_module09_execution.py` (engine, state machine, checks, limit orders: placing at the entry, waiting
-when the price is through it, a market entry only when the price is slightly better (one spread to 25% of the stop),  expiry, kill switch, take-profit first, cancel by a
+when the price is through it, a market entry only when the price is slightly better (one spread to 25% of the stop), expiry, kill switch, a Module 06 lock after approval (only one covering this account or symbol; left alone when Module 06 is unreachable), take-profit first, cancel by a
 person, partial fills, refused and unanswered cancels, orders expired or vanished at the broker; duplicates, concurrency,
 unknown outcomes, management, reconciliation), `tests/execution/test_metaapi_broker.py` (MetaApi adapter against a mocked
 REST API, including the limit-order, cancel and order-history calls, the client id shape and the `details` of a
