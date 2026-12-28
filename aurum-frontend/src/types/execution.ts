@@ -153,7 +153,7 @@ export interface ExecRequest {
   symbol: string | null;
   brokerSymbol: string | null;
   action: string;
-  /** BUY_LIMIT | SELL_LIMIT for new trades (never a market order); MODIFY / CLOSE / CLOSE_PARTIAL for position changes. */
+  /** BUY_LIMIT | SELL_LIMIT for new trades (BUY | SELL for a market entry at a slightly better price); MODIFY / CLOSE / CLOSE_PARTIAL for position changes. */
   orderType: string | null;
   requestedVolume: string | null;
   volume: string | null;

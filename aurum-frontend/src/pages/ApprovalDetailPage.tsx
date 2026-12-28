@@ -113,7 +113,7 @@ function Detail({ d }: { d: ApprovalDetail }) {
             <CardBody>
               <dl className="grid gap-x-8 sm:grid-cols-2">
                 <Field label="Direction"><DirectionBadge direction={r.direction} /></Field>
-                <Field label="Order type">{r.direction} LIMIT at the entry (never a market order)</Field>
+                <Field label="Order type">{r.direction} LIMIT at the entry (at market if the price is already up to 25% of the stop distance better)</Field>
                 <Field label="Entry (limit price)">{formatNumber(r.entry, digits)}</Field>
                 <Field label="Stop-loss">{formatNumber(r.stopLoss, digits)}</Field>
                 <Field label="Take-profit">{formatNumber(r.takeProfit, digits)}</Field>

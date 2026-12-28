@@ -193,6 +193,45 @@ def test_price_through_the_entry_waits_and_never_sends_a_market_order(x):
     assert x.only()["status"] == ST.PLACED and x.actions() == ["BUY_LIMIT"]
 
 
+def test_a_slightly_better_price_enters_at_market_with_the_approved_volume(x):
+    """Entry 1.10010, stop 1.09810 (0.00200): a market entry is allowed from one spread to 25% (0.00050) better."""
+    aid = x.approved()
+    x.broker.prices["EURUSD"] = (Decimal("1.09980"), Decimal("1.09990"))     # ask 0.00020 below the BUY entry
+    x.svc.run_once()
+    row = x.only()
+    assert x.actions() == ["BUY"] and row["status"] == ST.FILLED and row["order_type"] == "BUY"
+    ins = x.broker.sent[0]
+    assert ins.open_price is None and ins.expires_at is None and ins.volume == Decimal("0.10")
+    assert ins.stop_loss == Decimal("1.09810") and ins.slippage_points == 20  # capped at the entry where honoured
+    assert Decimal(str(row["fill_price"])) == Decimal("1.09990") and x.status07(aid) == "EXECUTED"
+    assert "at market" in x.detail()["checks"]["price"]["detail"]
+
+
+def test_market_entry_needs_one_spread_and_at_most_the_fraction_of_the_stop(x):
+    x.approved()
+    x.broker.prices["EURUSD"] = (Decimal("1.09990"), Decimal("1.10008"))     # only 0.00002 better, spread 0.00018
+    x.svc.run_once()
+    assert x.only()["status"] == ST.WAITING and x.broker.sent == []
+    x.broker.prices["EURUSD"] = (Decimal("1.09940"), Decimal("1.09950"))     # 0.00060 better: beyond 25% of the stop
+    x.svc.run_once()
+    assert x.only()["status"] == ST.WAITING and x.broker.sent == [] and "market entry needs" in x.only()["message"]
+
+
+def test_sell_enters_at_market_when_the_bid_is_slightly_above_the_entry(x):
+    x.approved(symbol="EURUSD", direction="SELL", entry="1.10100", stop_loss="1.10300", take_profits=["1.09600"])
+    x.broker.prices["EURUSD"] = (Decimal("1.10130"), Decimal("1.10140"))     # bid 0.00030 above the SELL entry
+    x.svc.run_once()
+    assert x.actions() == ["SELL"] and x.only()["status"] == ST.FILLED and x.broker.sent[0].slippage_points == 30
+
+
+def test_market_entry_switched_off_keeps_waiting(x):
+    x.make(execution_market_entry_fraction=0)
+    x.approved()
+    x.broker.prices["EURUSD"] = (Decimal("1.09980"), Decimal("1.09990"))
+    x.svc.run_once()
+    assert x.only()["status"] == ST.WAITING and x.broker.sent == []
+
+
 def test_sell_limit_rests_above_the_bid(x):
     x.approved(symbol="EURUSD", direction="SELL", entry="1.10100", stop_loss="1.10300", take_profits=["1.09600"])
     x.svc.run_once()

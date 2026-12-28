@@ -9,6 +9,10 @@ import { Countdown, Field, Modal, ProblemList } from './ApprovalBits';
 import { deadTradeReason, errorProblems, priceDigits } from '@/utils/approvals';
 
 const str = (v: number | null | undefined) => (v === null || v === undefined ? null : String(v));
+/** Module 09 enters at market when the price is already better than the entry by up to this share of the stop distance
+ * (EXECUTION_MARKET_ENTRY_FRACTION on the API, 0.25 by default). */
+export const MARKET_ENTRY_FRACTION = 0.25;
+const marketBand = (r: { entry: number; stopLoss: number }) => Math.abs(r.entry - r.stopLoss) * MARKET_ENTRY_FRACTION;
 
 /**
  * Final confirmation. It shows exactly what will be approved and sends those same values back; the backend refuses
@@ -79,10 +83,12 @@ export function ApproveDialog({
         <Countdown expiresAt={request.expiresAt} />.
       </p>
       <p className="mt-2 rounded-md border border-gold/40 bg-gold/5 px-3 py-2 text-sm text-ink" data-testid="limit-order-note">
-        You are approving a <strong>{request.direction} LIMIT</strong> order at <span className="num">{formatNumber(request.entry, d)}</span>, never
-        a market order. It waits at the broker with the stop-loss and take-profit attached and fills only if the price reaches the entry. AURUM
-        cancels it if the trade idea expires, the take-profit is reached first, or you press <strong>Stop execution</strong>. If the price is
-        already past the entry, AURUM waits for it to come back instead of buying or selling at market.
+        You are approving a <strong>{request.direction} LIMIT</strong> order at <span className="num">{formatNumber(request.entry, d)}</span>. It
+        waits at the broker with the stop-loss and take-profit attached and fills only if the price reaches the entry. AURUM cancels it if the
+        trade idea expires, the take-profit is reached first, or you press <strong>Stop execution</strong>. If the price is already up to{' '}
+        <span className="num">{formatNumber(marketBand(request), d)}</span> better than the entry (25% of the stop distance, and at least one
+        spread), AURUM {request.direction === 'BUY' ? 'buys' : 'sells'} at market at that better price instead; further past the entry it waits
+        for the price to come back.
       </p>
       <dl className="mt-3 rounded-md border border-line bg-base-card px-3 py-1">
         <Field label="Instrument" strong>{request.symbol}</Field>
