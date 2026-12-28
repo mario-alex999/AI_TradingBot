@@ -76,7 +76,7 @@ from what it stored, not from whether a process answers. Statuses: `HEALTHY`, `D
 | Database | answers `SELECT 1` within 2 s | slower | no answer |
 | Module 01 | newest price or closed candle at most 15 min old while the market is open | older than 15 min, or a failed collection in 24 h that has not succeeded since (a failure the next collection made good is counted in the detail as "recovered since" and does not degrade) | nothing for over an hour while open |
 | Module 02 | newest COT report at most 13 days old | 14 to 20 days (one release missing) or a failed run in 7 days | over 20 days |
-| Modules 03, 04, 05 | a successful run within the expected interval (03: 6 h, 04: 12 h, 05: three decision-loop intervals, at least 1 h) and at most 20 % failures in 24 h | over 20 % failures, or idle past the interval while the market is open; Module 05 also when every AI review in 24 h was unavailable | no successful run for three intervals while the market is open |
+| Modules 03, 04, 05 | a successful run within the expected interval (03: 6 h, 04: 12 h, 05: three decision-loop intervals, at least 1 h) and at most 20 % failures in 24 h | over 20 % failures, or idle past the interval while the market is open; Module 05 also when every AI review in 24 h failed (a review switched off with `AI_REVIEW_ENABLED=false`, reason `disabled`, or skipped because the grade is below the review minimum, `below_min_grade`, is not a failure) | no successful run for three intervals while the market is open |
 | Module 06 | assessments succeed | over a fifth of assessments in 24 h ended in ERROR | |
 | Module 07 | requests expire on time, notifications send | requests past their expiry still open, or a failed notification in 24 h | |
 | Module 08 | workflow executions succeed | a failed execution in 24 h or an open dead letter | over half of the executions in 24 h failed |
@@ -215,12 +215,12 @@ The demo workspace shows a sign-in notice: there is no demo data in Module 10.
 
 ## Tests
 
-`tests/monitoring/` (53 tests): the metric formulas; tracing on the real Module 07 service and Module 09 engine with
+`tests/monitoring/` (54 tests): the metric formulas; tracing on the real Module 07 service and Module 09 engine with
 the scripted mock broker (completed, open, resting, rejected, waiting, blocked ideas; partial fill; inconsistent
 result; untraced trade; DEMO and LIVE apart; currencies never added; deposits excluded from returns; backtest and
 simulation separate; nothing in other modules changes); health checks (stale prices while open, at weekends and on market holidays, the reopening time and grace period
 after a weekend or holiday with a real outage still reported, execution
-switched off, unresolved outcome, a crashing check); the alert lifecycle (deduplication, auto-resolve only for
+switched off, an AI review switched off is not a Module 05 fault while failing reviews are, unresolved outcome, a crashing check); the alert lifecycle (deduplication, auto-resolve only for
 evaluated rules, cooldown reopen, escalation once, a failed notification recorded once, CRITICAL opens an incident,
 incident transitions); availability; and the API (sign-in, observer cannot act, CSRF, account scope, CSV, no trading
 endpoint, Module 08 checks Module 10 in-process). Frontend: `src/test/monitoring.test.tsx`.

@@ -81,6 +81,9 @@ def market_open(now: datetime, holidays: Iterable[str] = DEFAULT_MARKET_HOLIDAYS
 
 
 DEFAULT_REOPEN_GRACE_MINUTES = 30
+# Module 05 AI-review reasons that mean "no call was meant to be made", not a failure: the review is switched off
+# (AI_REVIEW_ENABLED=false) or the idea's grade is below the review minimum. Every other reason still counts.
+AI_REVIEW_NOT_A_FAULT = frozenset({"disabled", "below_min_grade"})
 
 
 def market_opened_at(now: datetime, holidays: Iterable[str] = DEFAULT_MARKET_HOLIDAYS) -> datetime | None:
@@ -313,14 +316,26 @@ class Operations:
             total = s.execute(select(func.count()).select_from(D).where(D.created_at >= since)).scalar_one()
             failed = s.execute(select(func.count()).select_from(D).where(D.created_at >= since, D.status == "failed")).scalar_one()
             lat = [v for v in s.execute(select(D.duration_ms).where(D.created_at >= since, D.duration_ms.is_not(None))).scalars()]
-            reviews = dict(s.execute(select(R.status, func.count()).where(R.created_at >= since).group_by(R.status)).all())
+            by_reason = s.execute(select(R.status, R.reason, func.count()).where(R.created_at >= since)
+                                  .group_by(R.status, R.reason)).all()
+        reviews: dict[str, int] = {}
+        failed_reviews: dict[str, int] = {}
+        for status, reason, n in by_reason:
+            reviews[status] = reviews.get(status, 0) + int(n)
+            if status != "reviewed" and reason not in AI_REVIEW_NOT_A_FAULT:
+                failed_reviews[reason or "unavailable"] = failed_reviews.get(reason or "unavailable", 0) + int(n)
         interval_h = max(getattr(self.settings, "decision_loop_interval_seconds", 300), 60) / 3600
         r = self._judge_runs("module_05", "decision run", last, int(total), int(failed), last_ok, now, max(interval_h * 3, 1))
         r["median_duration_ms"] = percentile([float(x) for x in lat], 50)
-        r["ai_reviews_24h"] = {k: int(v) for k, v in reviews.items()}
-        if reviews.get("unavailable") and not reviews.get("reviewed") and r["status"] == HEALTHY:
+        r["ai_reviews_24h"] = reviews
+        r["ai_review_failures_24h"] = failed_reviews
+        # A review that was switched off, or skipped because the idea's grade is below the review minimum, is not a fault.
+        if failed_reviews and not reviews.get("reviewed") and r["status"] == HEALTHY:
             r["status"] = DEGRADED
-            r["detail"] += " Every AI review in 24 h was unavailable (the rule-based analysis still runs)."
+            r["detail"] += (" Every AI review in 24 h failed (" + ", ".join(f"{k} {v}" for k, v in sorted(failed_reviews.items()))
+                            + "; the rule-based analysis still runs).")
+        elif reviews and not reviews.get("reviewed") and not failed_reviews:
+            r["detail"] += " AI review is switched off or not needed; the rule-based analysis runs without it."
         return r
 
     def _m06(self, now: datetime) -> dict[str, Any]:

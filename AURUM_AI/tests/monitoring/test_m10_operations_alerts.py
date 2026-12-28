@@ -132,6 +132,44 @@ def test_no_false_alarm_when_the_market_reopens(w):
     assert comp(ops.modules(), "module_01")["status"] == "HEALTHY"              # fresh data: back to normal judging
 
 
+def _decision_run_with_reviews(w, at, reasons):
+    import uuid
+
+    from aurum.decision.db_models import CandidateAiReview, DecisionRun, TradeCandidate
+    with session_scope(w.engine) as s:
+        s.add(DecisionRun(run_uid=str(uuid.uuid4()), symbol="EURUSD", as_of=at, mode="live", engine_version="1",
+                          config_fingerprint="f", status="no_setup", duration_ms=50, created_at=at))
+        for reason in reasons:
+            uid = str(uuid.uuid4())
+            s.add(TradeCandidate(candidate_uid=uid, idempotent_key=uuid.uuid4().hex, symbol="EURUSD", timeframe="H1",
+                                 template="fair_value_gap_retracement", direction="long", as_of=at, entry_low=1.1,
+                                 entry_high=1.101, stop_loss=1.095, take_profit=1.11, risk_reward=2.0,
+                                 deterministic_score=70.0, confidence=70.0, grade="B", status="active",
+                                 expires_at=at + timedelta(hours=4), invalidation="x", market_condition="trend",
+                                 first_seen_run="r1", last_seen_run="r1", input_hash="h"))
+            s.flush()
+            s.add(CandidateAiReview(candidate_uid=uid, input_hash="h", prompt_version="v1", status="unavailable",
+                                    reason=reason, api_called=False, cost_microusd=0, created_at=at))
+
+
+def test_switched_off_ai_review_is_not_a_module_05_fault(w):
+    """2026-12-28: alert 12 called Module 05 DEGRADED because every AI review was "unavailable", but the review is
+    switched off (reason disabled) or not needed (below_min_grade). Those are not faults; real review failures still are."""
+    clock = w.x.h.clock
+    clock.t = datetime(2026, 12, 28, 9, 0, tzinfo=timezone.utc)                 # Monday, market open
+    _decision_run_with_reviews(w, clock.t - timedelta(minutes=5), ["disabled", "disabled", "below_min_grade"])
+    ops = w.svc().ops
+    m05 = ops._m05(clock())
+    assert m05["status"] == "HEALTHY", m05["detail"]
+    assert "switched off" in m05["detail"] and m05["ai_review_failures_24h"] == {}
+    assert m05["ai_reviews_24h"] == {"unavailable": 3}
+    _decision_run_with_reviews(w, clock.t - timedelta(minutes=4), ["no_api_key", "provider_error"])   # switched on, failing
+    m05 = ops._m05(clock())
+    assert m05["status"] == "DEGRADED"
+    assert m05["ai_review_failures_24h"] == {"no_api_key": 1, "provider_error": 1}
+    assert "Every AI review in 24 h failed (no_api_key 1, provider_error 1" in m05["detail"]
+
+
 def test_reopen_grace_is_configurable(w):
     tick(w, datetime(2026, 12, 24, 21, 55, tzinfo=timezone.utc))
     w.x.h.clock.t = datetime(2026, 12, 27, 22, 20, tzinfo=timezone.utc)
