@@ -4,21 +4,56 @@ POST /auth/login     {username, password} -> sets the httpOnly session cookie; r
 POST /auth/logout    ends the session (CSRF required)
 GET  /auth/me        the signed-in user, their permissions and a fresh CSRF token
 GET  /auth/status    whether any user exists (the sign-in page explains how to create the first administrator)
+GET  /auth/users                     administrators: the people they may manage (never a password or its hash)
+POST /auth/users                     administrators: create a login {username, password, role, displayName, accounts}
+POST /auth/users/{username}/accounts administrators: limit a login to accounts {accounts: [...]} or {all: true}
+
+User management needs ``users:manage`` and a signed-in person. An administrator limited to some accounts manages only
+logins limited to those same accounts, and can never grant an account outside their own limit (or "every account").
 
 Sign-in attempts are rate limited per client address, and accounts lock after repeated failures.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
-from fastapi import APIRouter, Body, Request, Response
+from fastapi import APIRouter, Body, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from aurum.api.app import AppState, camelize
 from aurum.api.routes.risk import RateLimiter
-from aurum.api.security import SESSION_COOKIE, auth_error_response, auth_service, authenticate
+from aurum.api.security import (
+    SESSION_COOKIE,
+    auth_error_response,
+    auth_service,
+    authenticate,
+    require,
+)
+from aurum.auth import roles as perm
 from aurum.auth.passwords import csrf_for
-from aurum.auth.service import AuthError
+from aurum.auth.service import AuthError, Principal
+
+log = logging.getLogger("aurum.auth")
+
+
+def _within(who: Principal, scope: list[str] | tuple[str, ...] | None) -> bool:
+    """Whether ``who`` may manage a login limited to ``scope`` (``None`` = every account)."""
+    if who.account_scope is None:
+        return True
+    return scope is not None and set(scope) <= set(who.account_scope)
+
+
+def _accounts_in(body: dict[str, Any]) -> list[str] | None:
+    raw = body.get("accounts")
+    if raw is None or raw == []:
+        return None
+    if not isinstance(raw, list):
+        raise AuthError(422, "INVALID_ACCOUNT", "accounts must be a list of MT5 account numbers.")
+    out = sorted({str(a).strip() for a in raw if str(a).strip()})
+    if not out or not all(a.isdigit() for a in out):
+        raise AuthError(422, "INVALID_ACCOUNT", "Account logins are MT5 account numbers (digits only).")
+    return out
 
 
 def _end_mt5_link(request: Request, session_id: str) -> None:
@@ -91,5 +126,51 @@ def build_router(state: AppState, login_rate_per_minute: int = 10) -> APIRouter:
         return {"ready": True, "hasUsers": has_users,
                 "message": None if has_users else "No users yet. Create the first administrator with "
                                                   "`python -m aurum.cli users create <username> --role admin`."}
+
+    # ---- user management (administrators, from the dashboard) ---------------------------------------------------------
+    Manage = Depends(require(perm.USERS, human=True))
+    create_limiter = RateLimiter(10)
+
+    @r.get("/users")
+    def users(request: Request, response: Response, who: Principal = Manage) -> Any:
+        response.headers["Cache-Control"] = "no-store"
+        rows = [u for u in auth_service(request).list_users() if _within(who, u["account_scope"]) or u["id"] == who.id]
+        return camelize({"users": [dict(u, manageable=_within(who, u["account_scope"])) for u in rows],
+                         "you": {"username": who.username,
+                                 "account_scope": list(who.account_scope) if who.account_scope is not None else None}})
+
+    @r.post("/users", status_code=201)
+    def create(request: Request, body: dict[str, Any] = Body(...), who: Principal = Manage) -> Any:
+        if not create_limiter.allow(who.id):
+            raise AuthError(429, "RATE_LIMITED", "Too many new logins in a minute; wait a minute.")
+        accounts = _accounts_in(body)
+        if accounts is None and who.account_scope is not None:
+            raise AuthError(422, "ACCOUNT_REQUIRED", "Choose the trading account(s) this login may use.")
+        if not _within(who, accounts):
+            raise AuthError(403, "ACCOUNT_FORBIDDEN", "You can only give a login accounts that you can use yourself.")
+        u = auth_service(request).create_user(str(body.get("username", "")), str(body.get("password", "")),
+                                              str(body.get("role", "")), body.get("displayName") or None,
+                                              body.get("email") or None, accounts)
+        log.info("user %s (%s) created by %s, accounts %s", u["username"], u["role"], who.username, accounts or "all")
+        return camelize({"user": dict(u, manageable=True)})
+
+    @r.post("/users/{username}/accounts")
+    def set_accounts(request: Request, username: str, body: dict[str, Any] = Body(...), who: Principal = Manage) -> Any:
+        svc = auth_service(request)
+        target = next((u for u in svc.list_users() if u["username"] == username.strip().lower()), None)
+        if target is None or not (_within(who, target["account_scope"]) or target["id"] == who.id):
+            raise AuthError(404, "USER_NOT_FOUND", "No such user.")
+        if body.get("all") is True:
+            accounts = None
+        else:
+            accounts = _accounts_in(body)
+            if accounts is None:
+                raise AuthError(422, "INVALID_ACCOUNT", "Give one or more account numbers, or all: true.")
+        if not _within(who, target["account_scope"]) or not _within(who, accounts):
+            raise AuthError(403, "ACCOUNT_FORBIDDEN", "You can only give a login accounts that you can use yourself.")
+        u = svc.set_account_scope(target["username"], accounts)
+        log.info("user %s accounts set to %s by %s", u["username"], accounts or "all", who.username)
+        return camelize({"user": dict(u, manageable=_within(who, u["account_scope"])),
+                         "signedOut": True, "signedOutYou": u["id"] == who.id})
 
     return r

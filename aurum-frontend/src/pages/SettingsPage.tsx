@@ -14,7 +14,8 @@ import { SegmentedControl } from '@/components/common/SegmentedControl';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { SessionConfigForm } from '@/components/settings/SessionConfigForm';
 import { useSettingsStore, type DateFormat, type NumberLocale } from '@/stores/settingsStore';
-import { useAuthStore } from '@/stores/authStore';
+import { canServer, useAuthStore } from '@/stores/authStore';
+import { UsersPanel } from '@/components/settings/UsersPanel';
 import { useSignOut } from '@/hooks/useSession';
 import { toast } from '@/stores/toastStore';
 import { DISPLAY_TIMEZONES } from '@/config/sessions';
@@ -28,13 +29,14 @@ import type { NotificationCategory } from '@/types/system';
 import type { Permission, Role } from '@/types/auth';
 import type { Timeframe } from '@/types/market';
 
-type Tab = 'general' | 'market' | 'data' | 'notifications' | 'security' | 'about';
+type Tab = 'general' | 'market' | 'data' | 'notifications' | 'security' | 'users' | 'about';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'general', label: 'General' },
   { id: 'market', label: 'Market' },
   { id: 'data', label: 'Data' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'security', label: 'Security' },
+  { id: 'users', label: 'Users' },
   { id: 'about', label: 'About' },
 ];
 
@@ -329,13 +331,15 @@ function About() {
 
 export default function SettingsPage() {
   const [params, setParams] = useSearchParams();
-  const tab = (TABS.find((t) => t.id === params.get('tab'))?.id ?? 'general') as Tab;
+  const manageUsers = canServer(useAuthStore((s) => s.user), 'users:manage');
+  const tabs = manageUsers ? TABS : TABS.filter((t) => t.id !== 'users');
+  const tab = (tabs.find((t) => t.id === params.get('tab'))?.id ?? 'general') as Tab;
   return (
     <div className="flex flex-col gap-5">
       <PageHeader eyebrow="System" title="Settings" description="Preferences are stored in this browser. Credentials are never stored client-side." />
       <Card>
         <div className="px-4 pt-2">
-          <Tabs label="Settings sections" tabs={TABS} value={tab} onChange={(t) => setParams({ tab: t }, { replace: true })} />
+          <Tabs label="Settings sections" tabs={tabs} value={tab} onChange={(t) => setParams({ tab: t }, { replace: true })} />
         </div>
         <CardBody id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`}>
           {tab === 'general' && <General />}
@@ -343,6 +347,7 @@ export default function SettingsPage() {
           {tab === 'data' && <Data />}
           {tab === 'notifications' && <Notifications />}
           {tab === 'security' && <Security />}
+          {tab === 'users' && manageUsers && <UsersPanel />}
           {tab === 'about' && <About />}
         </CardBody>
       </Card>

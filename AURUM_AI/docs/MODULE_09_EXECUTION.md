@@ -248,7 +248,8 @@ through Telegram. Telegram messages only inform: you approve in the AURUM dashbo
 
 There is deliberately no endpoint that submits or places an order.
 
-**People limited to some accounts** (`users.account_scope`, e.g. two administrators with their own accounts): they see
+**People limited to some accounts** (`users.account_scope`, set with `users set-accounts` or in the dashboard under
+Settings > Users; e.g. two administrators with their own accounts): they see
 only their accounts' requests and discrepancies (and those with no account), get `404` for another account's request,
 and see `{"connected": false, "hidden": true}` (shown as not connected) instead of the live execution account when it is not theirs. They may
 set or reset only an `account` kill switch for one of their own logins (`403 ACCOUNT_FORBIDDEN` otherwise). People with
