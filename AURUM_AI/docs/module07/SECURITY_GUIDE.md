@@ -50,7 +50,11 @@ the workflow.
 | `events:publish`, `execution:read`, `execution:report` | | | | | ✓ |
 
 **Account scope.** A user can be limited to specific trading accounts (`users create … --account LOGIN`, or later
-`users set-accounts NAME --account LOGIN` / `--all`; changing it ends their sessions). Requests, positions, Module 09
+`users set-accounts NAME --account LOGIN` / `--all`, or Settings > Users in the dashboard; changing it ends their
+sessions). The dashboard's user endpoints (`/auth/users`) need `users:manage` and a signed-in person (never a service
+token), CSRF, and are rate limited; an administrator who is limited to some accounts can only create or change logins
+inside those accounts and can never grant "every account", so neither administrator can take over the other's account.
+Passwords are checked for strength, stored only as PBKDF2 hashes and never returned or logged. Requests, positions, Module 09
 execution requests, discrepancies and the live execution account for other accounts are hidden from them, and their
 decisions on those accounts are refused. A person with an account scope may only set or reset an `account` kill switch
 for one of their own accounts, never a global or symbol one, because that would stop the other person's trading. A user

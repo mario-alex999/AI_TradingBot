@@ -29,6 +29,13 @@ strings or numbers. The server converts them to `Decimal`, and outbound event pa
 | POST | `/auth/login` | none | `{username, password}` → `{user, csrfToken, expiresAt, idleTimeoutMinutes}` and sets the cookie. 401 on bad credentials or a locked account |
 | POST | `/auth/logout` | session | → revokes the session, clears the cookie |
 | GET | `/auth/me` | session | → `{user, csrfToken}` (rotated CSRF token for a reloaded page) |
+| GET | `/auth/users` | `users:manage`, person | → `{users[], you}`. Each user `{id, username, displayName, email, role, isActive, accountScope, lastLoginAt, createdAt, manageable}`; never a password or hash |
+| POST | `/auth/users` | `users:manage`, person | `{username, password, role, displayName?, email?, accounts?[]}` → 201 `{user}`. 422 `WEAK_PASSWORD` / `INVALID_USERNAME` / `INVALID_ACCOUNT` / `ACCOUNT_REQUIRED`, 409 `USERNAME_TAKEN`, 403 `ACCOUNT_FORBIDDEN`, 429 after 10 a minute |
+| POST | `/auth/users/{username}/accounts` | `users:manage`, person | `{accounts: [...]}` or `{all: true}` → `{user, signedOut, signedOutYou}`; ends that person's sessions. 403 `ACCOUNT_FORBIDDEN`, 404 `USER_NOT_FOUND` |
+
+An administrator limited to some accounts sees and manages only logins limited to accounts inside their own limit (and
+themselves), must give every new login an account, and can never grant an account outside their limit or "every
+account". An administrator with no limit manages everyone.
 
 `user` = `{id, username, displayName, role, kind, permissions[], accountScope}`.
 

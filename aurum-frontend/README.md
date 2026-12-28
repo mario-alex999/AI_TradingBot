@@ -138,7 +138,7 @@ Pages never call Axios directly, so switching from demo data to the real API nee
 | `/data` | Data Centre | Connection status, instrument configuration (edit + confirm via API), timeframe monitoring, collection controls, data quality, searchable/paginated logs |
 | `/agents` | Agent Centre | 8 agents with status, last run/result, errors, config and logs |
 | `/notifications` | Notifications | Severity, category and read filters; mark read/unread/all |
-| `/settings` | Settings | General, Market (incl. session hours), Data (demo mode), Notifications, Security (profile, session, role matrix) |
+| `/settings` | Settings | General, Market (incl. session hours), Data (demo mode), Notifications, Security (profile, session, role matrix), Users (administrators with `users:manage` only: create logins and limit each to its trading account(s)) |
 
 ---
 
@@ -244,6 +244,7 @@ There are 7 suites with 49 tests (`src/test`), run in jsdom. Lightweight Charts 
 - **Charts:** rendering from candle data, timeframe and instrument switching, indicators drawn only when enabled, overlays disabled until the backend supplies them, and limit order setups drawn as entry/SL/TP price lines (`tradeSetups.test.tsx`).
 - **Data Centre:** actions disabled in demo mode, disabled when the endpoint is missing, permission-gated, and a confirmed collection POST; log pagination and filters.
 - **Services:** error normalisation, demo/live switching, no fabricated account or signal data, no silent fallback, and tolerant `/health` parsing.
+- **Users:** the Settings > Users tab is hidden without `users:manage`, creates a login with its account, limits another login, and a limited administrator must pick an account and cannot grant every account (`users.test.tsx`).
 - **Utilities:** indicator maths, DST-correct London and New York sessions, overlaps, FX market hours, formatting, position sizing and COT derivations.
 
 ---

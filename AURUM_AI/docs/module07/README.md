@@ -47,7 +47,15 @@ approval, re-checked at handoff, becomes an execution request for Module 09.
 ## Two administrators, each with their own trading account
 
 Each administrator signs in with their own username, sees only their own MT5 DEMO account, and approves and trades only
-on it. Run on the PC that reaches the production database (passwords are asked for at a hidden prompt):
+on it.
+
+**From any browser (Settings > Users).** Signed in as an administrator, open Settings > Users. Create the second
+login there (role Administrator, their MT5 login in "Trading account(s)", a password of 12+ characters that you give
+them yourself), then use "Change accounts" on your own login to limit it to your account. Do it in that order: limiting
+yourself signs you out, and an administrator limited to one account can only manage logins on that account. Disable,
+re-enable and password resets stay on the command line.
+
+**Or on a PC that reaches the production database** (passwords are asked for at a hidden prompt):
 
 ```powershell
 python -m aurum.cli users set-accounts admin --account 492093735          # the existing admin: only their account
