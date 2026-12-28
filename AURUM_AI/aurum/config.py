@@ -365,6 +365,13 @@ class TradingHours:
     # quiet minutes are normal). A missing candle that lies wholly inside one is reported as a rollover gap, not a
     # data problem. The market still counts as open there.
     rollover_quiet: tuple[tuple[time, time], ...] = ()
+    # Local time at which a trading day begins on the previous calendar day (FX: 17:00 New York). When set, a holiday
+    # closes the market from that time on the day before until that time on the holiday itself, so the evening before
+    # Christmas counts as closed. None keeps holidays as plain calendar days.
+    trading_day_start: time | None = None
+    # (local date, local time) pairs: the market closes early at that time and stays closed until trading_day_start
+    # (or midnight when that is not set), e.g. gold and US30 on Christmas Eve.
+    early_closes: tuple[tuple[date, time], ...] = ()
 
     @property
     def tz(self) -> ZoneInfo:
@@ -385,7 +392,11 @@ class TradingHours:
         hols = frozenset(date.fromisoformat(str(h)) for h in d.get("holidays", []) or [])
         tzname = str(d.get("timezone") or "UTC").strip()
         _zoneinfo(tzname)  # fail fast on a typo
-        return cls(cd, ct, od, ot, breaks, hols, tzname, quiet)
+        start = d.get("trading_day_start")
+        early = tuple(sorted((date.fromisoformat(str(k)), time.fromisoformat(str(v)))
+                             for k, v in (d.get("early_closes") or {}).items()))
+        return cls(cd, ct, od, ot, breaks, hols, tzname, quiet,
+                   time.fromisoformat(str(start)) if start else None, early)
 
 
 @lru_cache(maxsize=None)

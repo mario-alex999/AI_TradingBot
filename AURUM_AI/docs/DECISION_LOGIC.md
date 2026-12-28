@@ -36,7 +36,10 @@ timeframes are usable. Timeframes do not need to be unanimous.
 
 `data_quality` fails on an unexpected candle gap inside its lookback (`quality_lookback_candles`). A candle missing at the
 FX daily rollover (`rollover_quiet` in `config/instruments.yaml`, 17:00–17:30 New York) is normal broker behaviour and
-does not count; a gap at any other time while the market is open still fails the gate.
+does not count. Nor do market holidays: with `trading_day_start: "17:00"` a holiday closes the market from 17:00 New York
+the day before (the FX trading day), and `early_closes` covers markets that stop early, such as gold and US30 on
+Christmas Eve. Holidays must be listed in `instruments.yaml` each year. A gap at any other time while the market is open
+still fails the gate.
 
 Before the gates, the selection rules in [STRATEGIES.md](STRATEGIES.md) keep one candidate per idea and drop weak
 counter-trend reversals; the `duplication` gate then only meets other ideas in the same direction, and open positions.

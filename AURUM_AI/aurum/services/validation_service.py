@@ -6,7 +6,8 @@ that is logged and stored in ``data_quality_issues``.
 
 Gap classification: a missing candle period is an *expected market closure* when the market is
 closed for at least half of that period according to the instrument's ``trading_hours``
-(weekend, daily break, holiday). A missing candle that lies wholly inside a ``rollover_quiet`` window (the FX daily
+(weekend, daily break, holiday, early close). With ``trading_day_start`` a holiday runs from that time on the day
+before until that time on the holiday, like the FX trading day. A missing candle that lies wholly inside a ``rollover_quiet`` window (the FX daily
 rollover, when the market is open but quiet minutes with no candle are normal) is a *rollover gap*. Otherwise it is an
 *unexpected gap*.
 """
@@ -65,7 +66,7 @@ def is_market_open(ts: datetime, hours: TradingHours) -> bool:
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=timezone.utc)
     ts = ts.astimezone(hours.tz)
-    if ts.date() in hours.holidays:
+    if holiday_or_early_close(ts, hours):
         return False
     minute_of_week = ts.weekday() * 1440 + ts.hour * 60 + ts.minute
     close_m = hours.weekly_close_day * 1440 + hours.weekly_close_time.hour * 60 + hours.weekly_close_time.minute
@@ -80,6 +81,23 @@ def is_market_open(ts: datetime, hours: TradingHours) -> bool:
         if (start <= t < end) if start < end else (t >= start or t < end):
             return False
     return True
+
+
+def holiday_or_early_close(local: datetime, hours: TradingHours) -> bool:
+    """True when local wall-clock ``local`` falls in a holiday or after an early close.
+
+    With ``trading_day_start`` a holiday is a trading day: it starts at that time on the previous calendar day and ends
+    at that time on the holiday. Without it a holiday is the plain calendar day. An early close lasts until
+    ``trading_day_start`` that day (or midnight)."""
+    t, day = local.time(), local.date()
+    start = hours.trading_day_start
+    trading_day = day + timedelta(days=1) if start is not None and t >= start else day
+    if trading_day in hours.holidays:
+        return True
+    for d, close in hours.early_closes:
+        if d == day and t >= close and (start is None or start <= close or t < start):
+            return True
+    return False
 
 
 def period_is_closure(start: datetime, seconds: int, hours: TradingHours) -> bool:
