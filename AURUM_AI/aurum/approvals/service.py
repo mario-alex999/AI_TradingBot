@@ -1077,6 +1077,15 @@ class ApprovalService:
         what = "stop-loss" if b["level"] == "stop_loss" else "take-profit"
         self._notify(s, policy, req, "approval.invalidated", "high",
                      f"Closed: {req.direction} {req.symbol} reached its {what} before approval", msg, now)
+        # The setup has played out, so Module 05 retires its signal too: otherwise every later scan reports the same
+        # finished setup again, and it can never be sent again (one request per idea version). Once per idea, however
+        # many accounts' requests close; the other accounts' requests close on their own price check or, failing that,
+        # through sync_module05 once Module 05 has expired the candidate.
+        self.repo.emit(s, "module05.feedback", {"idea_id": req.idea_id, "decision": "PLAYED_OUT", "reason_code": b["level"],
+                                                "approval_id": req.approval_id, "by": "system",
+                                                "note": f"Module 07 closed approval {req.approval_id}: the price reached the "
+                                                        f"{what} before approval, so the setup has played out."},
+                       at=now, correlation_id=req.correlation_id, idempotency_key=f"m05fb:played_out:{req.idea_id}")
         return msg
 
     def close_dead_requests(self) -> dict[str, int]:

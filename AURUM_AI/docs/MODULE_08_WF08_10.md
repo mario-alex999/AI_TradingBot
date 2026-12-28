@@ -27,6 +27,15 @@ calendar information should be refreshed according to source update frequency an
 parts it did. The task stays due until every part is current, so the rest follows on the next hourly run. WF08-10
 keeps this record itself because Module 04 keeps an unchanged value's original retrieval time.
 
+**Parts no traded instrument uses.** A bank or series whose currency drives none of the enabled instruments (the
+currencies Module 04's `impact.currencies` links to them; with EURUSD, GBPUSD, XAUUSD and US30 that is USD, EUR and GBP,
+so BoJ, RBNZ, RBA, BoC and SNB are not used) is still refreshed, but its failure does not fail the macro task and is
+not alerted. It is named in the record's detail ("failed but used by no traded instrument (not alerted)") and in
+`parts_failed_unused`. Background: since 2026-12-24 the BIS policy-rate service answered HTTP 503 for the BoJ and the
+RBNZ, and whenever only those two parts were due the whole task was reported as failed, once a day.
+`macro_alert_unused_failures: true` brings the old behaviour back. If the used currencies cannot be worked out, every
+failure counts as before.
+
 A refresh that failed is tried again after `retry_after_minutes` (COT: `cot_retry_hours`). A source that is not
 configured (for example `NEWS_ENABLED=false`) is listed with the reason and never run. The first time a COT report
 family runs, Module 02 fetches `cot_backfill_years` of history; after that only the new reports.
@@ -99,6 +108,7 @@ works again the record is marked `recovered`.
 | `macro_refresh_hours` | 24 | Central-bank and macro refresh interval |
 | `macro_stale_hours` | 72 | No successful macro refresh within this is `stale` |
 | `macro_budget_seconds` | 30 | A macro call starts no new bank or series after this; the rest follows next run |
+| `macro_alert_unused_failures` | `false` | `false` = a failing bank or series that no traded instrument uses is recorded, not alerted |
 | `cot_retry_hours` | 3 | COT: try again after this when the CFTC is late or the update failed |
 | `cot_backfill_years` | 4 | History fetched the first time a COT report family runs |
 | `retry_after_minutes` | 30 | Calendar, news, macro: try again after a failure |
@@ -128,7 +138,9 @@ running: COT updates are idempotent, so the two do not conflict. With WF08-10 ac
 `tests/orchestration/test_wf08_10.py`: COT follows the CFTC publication schedule (not due while current, due once a
 report should be public, retried after `cot_retry_hours` while the CFTC is late, due when nothing is stored); the
 calendar is refreshed more often near a high-importance event, news hourly, macro daily; a source that is not
-configured is never run; outcomes come from the stored timestamps; a failing source is alerted once, retried later and
+configured is never run; outcomes come from the stored timestamps; a failing bank that no traded instrument uses
+does not fail the macro task (a used one still does, and `macro_alert_unused_failures` restores the old behaviour); a
+failing source is alerted once, retried later and
 its recovery recorded; dry run and the off switch; the real Module 02/04 adapter against the test database;
 installation; the HTTP routes and who may run them.
 

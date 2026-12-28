@@ -73,6 +73,30 @@ def test_human_and_final_decisions_are_frozen(tmp_path):
     assert svc.dossier(uid)["rejected_by"] == "human:ann"
 
 
+def test_a_played_out_setup_is_retired_and_not_reported_again(tmp_path):
+    # Module 07 saw the price reach the take-profit before approval: the same setup must stop coming back as a live idea
+    svc, _ = service(tmp_path)
+    uid = first(svc)["id"]
+    out = svc.retire(uid, "module07:system", "The price reached the take-profit before approval.")
+    assert out["status"] == "expired"
+    assert svc.dossier(uid)["status_history"][-1]["actor"] == "module07:system"
+    r = svc.run("EURUSD")
+    assert [x["status"] for x in r["signals"]] == ["expired"]        # same zone: frozen, not a new live signal
+    assert r["analysis"]["decision"]["decision"] not in ("BUY_SETUP", "SELL_SETUP")
+    assert svc.retire(uid, "module07:system", "again")["status"] == "expired"   # repeatable, no error
+
+
+def test_retire_leaves_a_final_decision_alone(tmp_path):
+    svc, _ = service(tmp_path)
+    uid = first(svc)["id"]
+    svc.reject(uid, "ann", "No.")
+    assert svc.retire(uid, "module07:system", "played out")["status"] == "expired"   # rejected can still expire
+    svc2, _ = service(tmp_path / "b")
+    uid2 = first(svc2)["id"]
+    svc2.approve(uid2, "ann", "Fits.")
+    assert svc2.retire(uid2, "module07:system", "played out")["status"] == "approved"
+
+
 def test_missing_tables_are_a_clear_error(tmp_path):
     svc, _ = service(tmp_path, init=False)
     with pytest.raises(SchemaNotReady):

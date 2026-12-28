@@ -97,6 +97,39 @@ def test_target_reached_before_the_entry_filled_closes_too(h, p):
     assert v["status"] == "INVALIDATED" and "take-profit" in v["status_reason"]
 
 
+def test_closing_for_price_tells_module05_the_setup_played_out(h, p):
+    # 28 Dec: a XAUUSD sell closed at its take-profit, but Module 05 kept reporting the finished setup for hours
+    from aurum.approvals.db_models import TradeIdea
+    from aurum.approvals.worker import Worker
+    aid = h.ingest(11)["approval_id"]
+    with h.svc.repo.write() as s:                    # pretend this idea came from Module 05
+        i = s.get(TradeIdea, "idea-11")
+        i.source, i.source_ref = "module05", "cand-11"
+    p.bid, p.ask = Decimal("1.10520"), Decimal("1.10530")         # past the take-profit 1.10510
+    assert h.svc.close_dead_requests()["closed"] == 1
+    fb = h.svc.repo.events(0, 1000, event_type="module05.feedback")
+    assert len(fb) == 1
+    body = fb[0]["payload"]
+    assert body["decision"] == "PLAYED_OUT" and body["reason_code"] == "take_profit" and "take-profit" in body["note"]
+    applied = []
+    w = Worker(h.svc, h.settings, ideas_feedback=lambda uid, d, actor, note: applied.append((uid, d, note)) or "applied",
+               channels={}, http_post=lambda u, b: 200)
+    w.module05_feedback()
+    assert applied == [("cand-11", "PLAYED_OUT", body["note"])]
+    assert h.svc.close_dead_requests()["closed"] == 0               # nothing new, no second event
+    assert len(h.svc.repo.events(0, 1000, event_type="module05.feedback")) == 1
+
+
+def test_module05_source_retires_a_played_out_candidate():
+    from aurum.approvals.gateways import Module05Source
+    calls = []
+    svc = SimpleNamespace(retire=lambda uid, actor, note: calls.append((uid, actor, note)),
+                          approve=None, reject=None)
+    assert Module05Source(lambda: svc).feedback("c1", "PLAYED_OUT", "module07:system", "played out") == "applied"
+    assert calls == [("c1", "module07:system", "played out")]
+    assert Module05Source(lambda: svc).feedback("c1", "SOMETHING", "x", "y") == "not_applicable"
+
+
 def test_sell_uses_the_bid_like_module09(h, p):
     aid = h.ingest(4, direction="SELL", entry="1.06970", stop_loss="1.06996", take_profits=["1.06633"])["approval_id"]
     p.bid, p.ask = Decimal("1.06990"), Decimal("1.07000")         # ask past the stop, bid not: Module 09 would still send

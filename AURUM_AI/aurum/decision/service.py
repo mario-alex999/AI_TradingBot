@@ -265,6 +265,16 @@ class DecisionService:
             raise ApprovalBlocked("Only a candidate rejected by the AI reviewer can be re-opened.")
         return self._view(self.repo.move(uid, "under_review", f"human:{reviewer}", note, self.now(), rejected_by=None))
 
+    def retire(self, uid: str, actor: str, note: str) -> dict[str, Any]:
+        """Moves a candidate whose setup has played out (Module 07 saw the price reach its stop-loss or take-profit before
+        approval) to ``expired``, so later runs stop reporting it and a new setup in its zone can be found. A candidate
+        that already has a final status is left as it is."""
+        self._require_schema()
+        row = self._candidate(uid)
+        if row["status"] not in (*lifecycle.ACTIVE, "rejected"):
+            return self._view(row)
+        return self._view(self.repo.move(uid, "expired", actor, note, self.now()))
+
     def expire_stale(self, now: datetime | None = None) -> int:
         """Moves active candidates past their expiry, or past their stop before any decision, to ``expired``."""
         self._require_schema()

@@ -159,6 +159,8 @@ class Module05Source:
                 svc.approve(uid, actor, note)
             elif decision in ("REJECTED",):
                 svc.reject(uid, actor, note)
+            elif decision == "PLAYED_OUT":          # the price reached the stop-loss or take-profit before approval
+                svc.retire(uid, actor, note)
             else:
                 return "not_applicable"
             return "applied"

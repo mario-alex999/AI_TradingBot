@@ -51,7 +51,7 @@ a second worker cannot publish the same business event twice.
 | `trade_management.requested` | A position change was requested | Management payload |
 | `trade_management.approved` | Approved: **the execution request for Module 09** | Management payload + `execution_request_id`, `approved_by`, `approved_at` |
 | `trade_management.rejected` / `trade_management.expired` | | Management payload |
-| `module05.feedback` | Internal. The worker writes the decision back to Module 05 through `DecisionService` | `{idea_id, decision, approval_id, by, reason_code?, comment?}`. Not sent to the webhook |
+| `module05.feedback` | Internal. The worker writes the decision back to Module 05 through `DecisionService` | `{idea_id, decision, approval_id, by, reason_code?, comment?, note?}`. `decision` is `APPROVED`, `REJECTED` or `PLAYED_OUT` (the price reached the stop-loss or take-profit before approval; `reason_code` = `stop_loss` or `take_profit`; Module 05 expires the candidate). Not sent to the webhook |
 
 **Approval payload.** `approval_id, trade_idea_id, idea_version, status, version, symbol, direction, timeframe, strategy,
 entry, stop_loss, take_profit, position_size, risk_pct, risk_decision, risk_assessment_id, evidence_hash, expires_at,
