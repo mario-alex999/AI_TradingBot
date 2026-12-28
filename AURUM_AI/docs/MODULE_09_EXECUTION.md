@@ -11,9 +11,11 @@ It ships **switched off** (`EXECUTION_MODE=off`). Nothing is sent until the owne
 > only. It has **not** yet placed an order on a real MetaApi demo account (dry runs ran against the live account on
 > 2026-12-24). The first real demo order (US30 buy limit, 2026-12-24 17:20 UTC) was refused by MetaApi with
 > `Validation failed` before it reached the broker; the most likely cause was the client id, which had no underscores
-> (`AU…`), while MetaApi requires the `strategyId_positionId_orderId` shape. The client id is now `AU_<16 hex>_1`, the
+> (`AU…`), while MetaApi requires the `strategyId_positionId_orderId` shape. The client id is now `AU_<15 hex>_1`, the
 > expiry time is sent with milliseconds like the SDK, and a refusal now records the `details` MetaApi gives (the
-> parameter it rejected). The limit-order request body follows the MetaApi SDK (`ORDER_TYPE_BUY_LIMIT` /
+> parameter it rejected). That first fix made the client id 21 characters, one more than the `client_id` column holds, so from
+> 2026-12-24 to 2026-12-28 every new hand-off failed to be stored (`value too long for type character varying(20)`) and
+> nothing was checked or sent; it is now 20 characters and a test checks it against the column size. The limit-order request body follows the MetaApi SDK (`ORDER_TYPE_BUY_LIMIT` /
 > `ORDER_TYPE_SELL_LIMIT` with `openPrice` and `expiration`, `ORDER_CANCEL` with `orderId`). Follow the demo validation
 > procedure below before you rely on it.
 
@@ -137,8 +139,9 @@ them. The lines come from Module 07 and Module 09 records; nothing is computed i
 
 ## Duplicates and uncertain outcomes
 
-* Each request has a deterministic broker `clientId` (`AU_` + 16 hex characters + `_1`, MetaApi's
-  `strategyId_positionId_orderId` shape; with the comment `AURUM` it uses all 26 allowed characters) and AURUM's magic
+* Each request has a deterministic broker `clientId` (`AU_` + 15 hex characters + `_1`, MetaApi's
+  `strategyId_positionId_orderId` shape; 20 characters, the size of the `client_id` column, and 25 with the comment
+  `AURUM`, within MetaApi's 26) and AURUM's magic
   number `909090`.
 * When MetaApi refuses a request (for example `ValidationError`), the parameters it names in `details` are added to the
   request's message and kept on the attempt row, so the cause is visible on the dashboard.
