@@ -68,6 +68,12 @@ erDiagram
   - `uq_trade_management_active_position ON trade_management_requests(position_id) WHERE status IN (active states)`.
   - `uq_trade_management_decisions_final ON trade_management_decisions(request_id) WHERE is_final`.
 
+## Telegram links (migration 0023)
+- `telegram_links`: `user_id` (PK, FK users, cascade), `telegram_user_id` (unique), `chat_id`, `telegram_name`,
+  `linked_at`. One linked private chat per person; a Telegram account links to one login at a time.
+- `telegram_link_codes`: `code_hash` (PK, SHA-256 of the one-time code), `user_id`, `created_at`, `expires_at`,
+  `used_at`. Making a new code deletes that person's earlier ones. See [TELEGRAM.md](TELEGRAM.md).
+
 ## Triggers (PostgreSQL)
 - `trg_approval_transition` (BEFORE UPDATE on `approval_requests`) rejects any status change that is not in
   `APPROVAL_TRANSITIONS`, and any status change without `version = old.version + 1`. The allowed pairs are generated from
@@ -80,5 +86,5 @@ SQLite (used by tests and the quick-start) has no triggers. The same rules are e
 cover them there.
 
 ## Retention
-Nothing in Module 07 deletes rows. Audit, decisions and results are permanent by design. Outbox rows remain with their
+Nothing in Module 07 deletes rows, except Telegram links and link codes when a person unlinks or makes a new code. Audit, decisions and results are permanent by design. Outbox rows remain with their
 delivery status.

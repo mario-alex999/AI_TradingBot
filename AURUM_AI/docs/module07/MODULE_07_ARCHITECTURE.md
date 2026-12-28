@@ -136,8 +136,10 @@ flowchart LR
 ## Key decisions
 1. **Same database, no new services.** The outbox table, with pull and webhook delivery, replaces a message bus. The
    worker is a CLI loop and can also run as a container.
-2. **The service is the only authority.** n8n, Telegram and email can only notify. Every decision endpoint requires a
-   signed-in person, and `HUMAN_ONLY` permissions are stripped from service tokens.
+2. **The service is the only authority.** n8n, email and the shared Telegram chat can only notify. Every decision
+   endpoint requires a signed-in person, and `HUMAN_ONLY` permissions are stripped from service tokens. The one other
+   way to decide is a button press in a person's own linked Telegram chat: it is accepted only from that linked
+   Telegram user and goes through the same `approve` / `reject` checks ([TELEGRAM.md](TELEGRAM.md)).
 3. **Decimal everywhere.** Prices and volumes are `Decimal` in Python and `NUMERIC` in SQL. Confirmations are compared
    as decimals.
 4. **No silent changes.** A modification creates a new idea version and a new request with a fresh risk assessment. The

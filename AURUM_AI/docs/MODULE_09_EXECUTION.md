@@ -217,11 +217,13 @@ connection is still in investor mode.
 ## Approval alerts on your phone (Telegram)
 
 No broker (Exness included) lets an outside app push approval requests into the broker's own app, so AURUM alerts you
-through Telegram. Telegram messages only inform: you approve in the AURUM dashboard.
+through Telegram. Messages to the shared chat only inform: you approve in the AURUM dashboard. Each person can also link
+their own chat (Settings > Notifications > Link Telegram) and approve or reject their own account's trades there with
+buttons, checked by Module 07 like a dashboard decision ([module07/TELEGRAM.md](module07/TELEGRAM.md)).
 
 1. In Telegram, open **@BotFather**, send `/newbot`, and follow the steps. Copy the bot token it gives you.
 2. Send any message to your new bot, then open `https://api.telegram.org/bot<token>/getUpdates` in a browser and copy
-   the `chat.id` number from the answer.
+   the `chat.id` number from the answer. (This stops working once the buttons' webhook is set; see module07/TELEGRAM.md.)
 3. In Vercel → project **aurum-api** → Settings → Environment Variables, add `TELEGRAM_BOT_TOKEN` (mark it sensitive),
    `TELEGRAM_CHAT_ID` and `NOTIFY_TELEGRAM_ENABLED=true`, then redeploy.
 4. Alerts go out on the next delivery run (the WF08-05 notification workflow or the worker). You get one message per

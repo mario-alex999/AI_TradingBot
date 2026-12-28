@@ -7,7 +7,7 @@
 | A Module 06 `BLOCK` or `ERROR` can never be approved | Check 8 in `_approval_problems`. The UI disables Approve and explains why |
 | No silent parameter changes | The exact confirmation is compared (check 11). Modifications create a new version and request. Handoff refuses a changed size or new warnings |
 | No direct MT5 access and no orders | Module 07 imports no MT5 code. Its Docker image has no MetaTrader5 package. Execution is only a request for Module 09 |
-| n8n, Telegram and email cannot decide | Inbound events are dispatched to intake, results or positions only. The notification channels are one-way |
+| n8n, email and the shared Telegram chat cannot decide | Inbound events are dispatched to intake, results or positions only. Email and the shared chat are one-way. A person's own linked Telegram chat can approve or reject only that person's visible requests: the webhook needs `TELEGRAM_WEBHOOK_SECRET`, a press counts only from the linked Telegram user in the linked private chat, approve needs a second press that confirms the exact values shown, and Module 07 runs every approval check ([TELEGRAM.md](TELEGRAM.md)) |
 | History cannot be rewritten | Append-only triggers. Hash-chained audit verified by `/approvals/health` and `approvals status` |
 | Mock data is never shown as real | The UI shows no approvals without a server session. Positions carry their source and age. Module 09 is reported as not built |
 
@@ -75,6 +75,10 @@ trade idea has one request per account, so each administrator approves only trad
 - **Single factor.** There is no MFA. Use strong passwords and keep the API on localhost or behind a TLS reverse proxy.
 - **Local development uses HTTP.** Set `AUTH_COOKIE_SECURE=true` whenever the UI is served over HTTPS.
 - **In-memory rate limits.** They are per process, so they reset on restart and are not shared between API replicas.
+- **A linked Telegram account can approve.** Whoever controls that Telegram account (an unlocked phone, a hijacked
+  Telegram login) can approve that person's trades within Module 07's checks. Use Telegram's own passcode and two-step
+  verification, and unlink a lost phone at once (Settings > Notifications > Unlink, or an administrator deactivates
+  the login). Link codes are one-time, expire after 10 minutes and are stored only as hashes.
 - **Telegram and email are plain notifications.** Anyone who can read the chat or mailbox sees trade summaries. Never
   route them to shared channels.
 - **The account mirror is only as fresh as `sync-account`.** Approvals check quote freshness. Position data shows its age.

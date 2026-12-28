@@ -25,7 +25,7 @@ from sqlalchemy import or_, select
 
 from aurum.approvals.db_models import Notification, NotificationDelivery, OutboxEvent
 from aurum.approvals.service import ApprovalService
-from aurum.auth.db_models import User
+from aurum.auth.db_models import TelegramLink, User
 
 log = logging.getLogger(__name__)
 BACKOFF = (30, 60, 120, 300, 900, 1800)          # seconds between delivery attempts
@@ -69,7 +69,8 @@ class EmailChannel:
 
 
 class TelegramChannel:
-    """Telegram Bot API sendMessage to one configured chat. Messages carry no approve button: Telegram can only inform."""
+    """Telegram Bot API sendMessage to the one shared chat (TELEGRAM_CHAT_ID). Messages here carry no buttons. A person who
+    linked their own chat gets their messages there instead, with Approve / Reject buttons (aurum.approvals.telegram)."""
     name = "telegram"
 
     def __init__(self, settings: Any, opener: Callable[..., Any] | None = None):
@@ -96,8 +97,10 @@ class TelegramChannel:
 
 class Worker:
     def __init__(self, service: ApprovalService, settings: Any, *, ideas_feedback: Callable[..., str] | None = None,
-                 channels: dict[str, Any] | None = None, http_post: Callable[[str, bytes], int] | None = None):
+                 channels: dict[str, Any] | None = None, http_post: Callable[[str, bytes], int] | None = None,
+                 telegram: Any = None):
         self.svc, self.settings = service, settings
+        self._telegram = telegram         # per-person Telegram chats (aurum.approvals.telegram), built on first use
         self.channels = channels if channels is not None else {"email": EmailChannel(settings), "telegram": TelegramChannel(settings)}
         self.http_post = http_post or _post
         self.feedback = ideas_feedback or (service.ideas.feedback if service.ideas is not None else None)
@@ -113,6 +116,12 @@ class Worker:
                 log.exception("Module 07 worker step failed", extra={"step": name})
                 out[name] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
         return out
+
+    def telegram(self) -> Any:
+        if self._telegram is None:
+            from aurum.approvals.telegram import TelegramService
+            self._telegram = TelegramService(self.svc, self.settings)
+        return self._telegram
 
     # ---- Module 05 write-back ------------------------------------------------------------------------------------------
     def module05_feedback(self) -> dict[str, int]:
@@ -191,19 +200,27 @@ class Worker:
         policy = self.svc.policy_obj()
         sent = failed = skipped = 0
         with repo.read() as s:
-            rows = s.execute(select(NotificationDelivery, Notification, User.email)
+            rows = s.execute(select(NotificationDelivery, Notification, User.email, TelegramLink.chat_id)
                              .join(Notification, Notification.id == NotificationDelivery.notification_id)
                              .join(User, User.id == NotificationDelivery.user_id)
+                             .outerjoin(TelegramLink, TelegramLink.user_id == NotificationDelivery.user_id)
                              .where(NotificationDelivery.status == "pending",
                                     or_(NotificationDelivery.next_attempt_at.is_(None), NotificationDelivery.next_attempt_at <= now))
                              .order_by(NotificationDelivery.id).limit(limit)).all()
-            work = [(d.id, d.channel, n.event_type, n.priority, n.title, n.message, email) for d, n, email in rows]
-        for did, channel, etype, priority, title, message, email in work:
+            work = [(d.id, d.channel, n.event_type, n.priority, n.title, n.message, email, d.user_id, n.approval_id, chat)
+                    for d, n, email, chat in rows]
+        for did, channel, etype, priority, title, message, email, uid, approval_id, chat in work:
             ch = self.channels.get(channel)
             status, err = "sent", None
             email_events = policy.notifications.email_events
             if channel == "email" and email_events and etype not in email_events and priority not in ("critical",):
                 status, err = "skipped", "Event type not selected for email in the policy."
+            elif channel == "telegram" and chat is not None and self.telegram().bot.configured():
+                # the person's own linked chat: their trades, with Approve / Reject buttons (docs/module07/TELEGRAM.md)
+                try:
+                    self.telegram().send_notification(uid, int(chat), etype, title, message, approval_id)
+                except Exception as exc:  # noqa: BLE001
+                    status, err = "failed", f"{type(exc).__name__}: {exc}"[:300]
             elif ch is None or not ch.configured():
                 status, err = "not_configured", f"{channel} is not configured on the server."
             else:

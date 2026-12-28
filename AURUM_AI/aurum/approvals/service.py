@@ -796,7 +796,7 @@ class ApprovalService:
         return True, None
 
     # ---- reject / modify / cancel ------------------------------------------------------------------------------------------
-    def reject(self, approval_id: str, who: Principal, body: dict[str, Any]) -> dict[str, Any]:
+    def reject(self, approval_id: str, who: Principal, body: dict[str, Any], method: str = "web") -> dict[str, Any]:
         if not who.is_human or not who.can(perm.DECIDE):
             raise ApprovalError(403, "FORBIDDEN", "Only a signed-in person with approval permission can reject.")
         key = body.get("client_request_id")
@@ -817,7 +817,7 @@ class ApprovalService:
                 raise ApprovalError(422, "REASON_REQUIRED", "Choose a rejection reason.", policy.review.rejection_reasons)
             if reason == "other" and not str(body.get("comment") or "").strip():
                 raise ApprovalError(422, "COMMENT_REQUIRED", "Explain the reason when choosing 'other'.")
-            dec = self._decision(req, who, "REJECTED", True, body, "web", now, pv)
+            dec = self._decision(req, who, "REJECTED", True, body, method, now, pv)
             s.add(dec)
             s.flush()
             text_reason = f"Rejected: {reason.replace('_', ' ')}" + (f". {body['comment']}" if body.get("comment") else "")

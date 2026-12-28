@@ -162,6 +162,11 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = True
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
+    # Per-person Telegram links with Approve / Reject buttons (docs/module07/TELEGRAM.md). Off until the secret is set:
+    # Telegram must send it in X-Telegram-Bot-Api-Secret-Token, or the webhook refuses the update.
+    telegram_webhook_secret: SecretStr | None = None
+    telegram_webhook_url: str | None = None                 # blank = AURUM_INTERNAL_BASE_URL + /telegram/webhook
+    telegram_link_code_minutes: int = Field(10, ge=2, le=60)
 
     # Module 08 - workflow orchestration with n8n. Secrets are SecretStr, never logged and never returned by the API.
     # N8N_BASE_URL is how AURUM reaches n8n (inside Docker use the service name, e.g. http://n8n:5678, never localhost);
@@ -281,7 +286,7 @@ class Settings(BaseSettings):
                      "economic_calendar_base_url", "fred_api_key", "twelve_data_api_key", "fork_sync_token", "fork_sync_repo", "metaapi_token", "metaapi_account_id", "metaapi_extra_account_tokens", "metaapi_region", "risk_max_per_trade_pct", "risk_max_daily_loss_pct",
                      "risk_max_open_positions", "risk_max_total_exposure_pct", "risk_max_correlated_exposure_pct", "anthropic_api_key", "openai_api_key", "ai_provider_model", "ai_provider_base_url",
                      "ai_review_monthly_budget_usd", "approvals_events_webhook_url", "smtp_host", "smtp_username",
-                     "smtp_password", "smtp_from", "telegram_bot_token", "telegram_chat_id", "orchestration_service_token",
+                     "smtp_password", "smtp_from", "telegram_bot_token", "telegram_chat_id", "telegram_webhook_secret", "telegram_webhook_url", "orchestration_service_token",
                      "n8n_public_url", "aurum_dashboard_url", "n8n_webhook_base_url", "n8n_environment", "n8n_api_key", "n8n_webhook_shared_secret",
                      "n8n_webhook_shared_secret_previous", "n8n_webhook_auth_token", mode="before")
     @classmethod

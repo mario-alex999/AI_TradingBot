@@ -38,8 +38,11 @@ prompted for. **There is no password environment variable, by design.**
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | empty, `587`, empty | Required for email |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | empty | `SMTP_PASSWORD` is a secret and is never logged |
 | `SMTP_USE_TLS` | `true` | STARTTLS on 587 |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | empty | Also enable `telegram` in the policy, or set `NOTIFY_TELEGRAM_ENABLED=true`. The token is a secret. Telegram messages are informational and contain no approve link or action. One message per alert goes to the configured chat. Setup steps: [MODULE_09_EXECUTION.md](../MODULE_09_EXECUTION.md) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | empty | Also enable `telegram` in the policy, or set `NOTIFY_TELEGRAM_ENABLED=true`. The token is a secret. Messages to the shared chat are informational and contain no approve action; one message per alert goes there. People who linked their own chat get theirs there instead ([TELEGRAM.md](TELEGRAM.md)). Setup steps: [MODULE_09_EXECUTION.md](../MODULE_09_EXECUTION.md) |
 | `NOTIFY_TELEGRAM_ENABLED` | `false` | `true` turns the Telegram channel on whatever the stored policy says |
+| `TELEGRAM_WEBHOOK_SECRET` | empty | Secret. Turns on per-person Approve / Reject buttons; Telegram must send it with every update or the webhook refuses it ([TELEGRAM.md](TELEGRAM.md)) |
+| `TELEGRAM_WEBHOOK_URL` | empty | Webhook address registered with Telegram; empty = `AURUM_INTERNAL_BASE_URL` + `/telegram/webhook` |
+| `TELEGRAM_LINK_CODE_MINUTES` | `10` | How long a one-time link code works (2-60) |
 
 If a channel is enabled in the policy but not configured, deliveries are recorded as `not_configured`, never as sent.
 

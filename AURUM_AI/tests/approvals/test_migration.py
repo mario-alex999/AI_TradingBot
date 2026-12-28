@@ -8,6 +8,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SQL = (ROOT / "sql" / "migrations" / "0009_human_approval.sql").read_text(encoding="utf-8")
+TELEGRAM_SQL = (ROOT / "sql" / "migrations" / "0023_telegram_links.sql").read_text(encoding="utf-8")
 
 
 def test_migration_matches_models():
@@ -16,10 +17,11 @@ def test_migration_matches_models():
     from aurum.database.models import Base
     mods = {ap.__name__, auth.__name__}
     names = {m.local_table.name for m in Base.registry.mappers if m.class_.__module__ in mods}
-    assert len(names) == 22
+    assert len(names) == 24
     for name in names:
-        assert f"CREATE TABLE IF NOT EXISTS {name} (" in SQL, name
-        block = SQL.split(f"CREATE TABLE IF NOT EXISTS {name} (")[1].split(");")[0]
+        sql = TELEGRAM_SQL if name.startswith("telegram_") else SQL
+        assert f"CREATE TABLE IF NOT EXISTS {name} (" in sql, name
+        block = sql.split(f"CREATE TABLE IF NOT EXISTS {name} (")[1].split(");")[0]
         for col in Base.metadata.tables[name].columns:
             assert re.search(rf"\b{col.name}\b", block), f"{name}.{col.name} missing from migration"
 

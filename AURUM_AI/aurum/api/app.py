@@ -166,6 +166,10 @@ def create_app(settings: Settings | None = None, cfg: CotConfig | None = None, e
     approvals, management = build_approval_routers(state, approvals_svc)
     app.include_router(approvals, prefix=f"{API_PREFIX}/approvals", tags=["approvals"])
     app.include_router(management, prefix=f"{API_PREFIX}/trade-management", tags=["trade-management"])
+    from aurum.api.routes.telegram import build_router as build_telegram_router, service_getter as telegram_getter
+    telegram_svc = telegram_getter(state, approvals_svc)
+    app.state.telegram_service = telegram_svc
+    app.include_router(build_telegram_router(state, telegram_svc), prefix=f"{API_PREFIX}/telegram", tags=["telegram"])
     from aurum.api.routes.orchestration import build_router as build_orch_router, service_getter as orch_getter
     orch = orch_getter(state, orchestration_service)
     app.state.orchestration_service = orch

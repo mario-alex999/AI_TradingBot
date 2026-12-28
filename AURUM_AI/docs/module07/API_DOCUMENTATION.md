@@ -33,6 +33,9 @@ strings or numbers. The server converts them to `Decimal`, and outbound event pa
 | POST | `/auth/users` | `users:manage`, person | `{username, password, role, displayName?, email?, accounts?[]}` → 201 `{user}`. 422 `WEAK_PASSWORD` / `INVALID_USERNAME` / `INVALID_ACCOUNT` / `ACCOUNT_REQUIRED`, 409 `USERNAME_TAKEN`, 403 `ACCOUNT_FORBIDDEN`, 429 after 10 a minute |
 | POST | `/auth/users/{username}/accounts` | `users:manage`, person | `{accounts: [...]}` or `{all: true}` → `{user, signedOut, signedOutYou}`; ends that person's sessions. 403 `ACCOUNT_FORBIDDEN`, 404 `USER_NOT_FOUND` |
 
+Telegram links (each person their own chat, Approve / Reject buttons): `GET/POST /telegram/link`, `POST /telegram/unlink`,
+`POST /telegram/webhook`. See [TELEGRAM.md](TELEGRAM.md#api).
+
 An administrator limited to some accounts sees and manages only logins limited to accounts inside their own limit (and
 themselves), must give every new login an account, and can never grant an account outside their limit or "every
 account". An administrator with no limit manages everyone.
