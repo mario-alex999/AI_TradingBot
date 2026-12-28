@@ -692,3 +692,39 @@ def test_resting_order_state_machine():
     ST.check(ST.PLACED, ST.FILLED)
     ST.check(ST.PLACED, ST.CANCELLED)
     assert ST.MODULE07_STATUS[ST.PLACED] == "submitted" and ST.MODULE07_STATUS[ST.CANCELLED] == "cancelled"
+
+
+def test_one_broker_error_after_a_long_price_wait_does_not_expire_the_request(x):
+    """The 10-minute limit counts from the start of the current broker/quote problem, not from when the request
+    arrived: a trade that waited 30 minutes for its price must survive one MetaApi rate limit (429) when it comes back."""
+    aid = x.approved()
+    x.broker.prices["EURUSD"] = (Decimal("1.09900"), Decimal("1.09910"))     # through the entry: waits for the price
+    x.svc.run_once()
+    x.advance(minutes=30)
+    x.svc.run_once()
+    assert x.only()["status"] == ST.WAITING
+    x.broker.prices["EURUSD"] = (Decimal("1.10050"), Decimal("1.10060"))     # the price is back ...
+    x.broker.down = True                                                     # ... but MetaApi refuses one read
+    x.svc.run_once()
+    row = x.detail()
+    assert row["status"] == ST.WAITING and x.broker.sent == []
+    assert row["checks"]["waiting"]["ok"] is False and "expires after" in row["checks"]["waiting"]["detail"]
+    x.broker.down = False
+    x.svc.run_once()
+    assert x.only()["status"] == ST.PLACED and x.actions() == ["BUY_LIMIT"]
+    assert x.status07(aid) != "EXECUTION_FAILED"
+
+
+def test_a_broker_problem_that_lasts_past_the_limit_still_expires(x):
+    x.approved()
+    x.broker.prices["EURUSD"] = (Decimal("1.09900"), Decimal("1.09910"))
+    x.svc.run_once()
+    x.advance(minutes=30)
+    x.broker.down = True
+    x.svc.run_once()
+    x.advance(minutes=5)
+    x.svc.run_once()
+    assert x.only()["status"] == ST.WAITING                                  # 5 minutes into the problem
+    x.advance(minutes=6)
+    x.svc.run_once()
+    assert x.only()["status"] == ST.EXPIRED and x.broker.sent == []          # 11 minutes: expired as before

@@ -585,3 +585,33 @@ def test_extra_account_settings_helpers():
     assert c.metaapi_token.get_secret_value() == "T" and c.execution_metaapi_token is None
     assert s.metaapi_account_id == "main" and "TB" not in repr(s)
     assert metaapi_extra_account_ids(Settings(_env_file=None)) == []
+
+
+def test_a_429_reports_metaapis_retry_time_and_pauses_optional_reads(tmp_path):
+    from aurum.gateways.metaapi_gateway import MetaApiError, RateLimitPause
+    fake = FakeMetaApi()
+    retry_at = datetime.now(timezone.utc) + timedelta(seconds=90)
+
+    def limited(request):
+        if request.url.path.endswith("/current-price"):
+            fake.requests.append(request)
+            return httpx.Response(429, json={"error": "TooManyRequestsError", "message": "rate limit",
+                                             "metadata": {"recommendedRetryTime": retry_at.isoformat()}})
+        return fake(request)
+    with MetaApiGateway(settings_for(tmp_path), transport=httpx.MockTransport(limited)) as gw:
+        with pytest.raises(MetaApiError) as err:
+            gw.tick("XAUUSDm")
+    assert err.value.status == 429 and err.value.rate_limited and 80 < err.value.retry_after <= 90
+    assert 80 < RateLimitPause.remaining() <= 90
+
+
+def test_a_429_without_a_retry_time_pauses_at_least_30_seconds(tmp_path):
+    from aurum.gateways.metaapi_gateway import MetaApiError, RateLimitPause
+    fake = FakeMetaApi()
+
+    def limited(request):
+        return httpx.Response(429, json={}) if request.url.path.endswith("/current-price") else fake(request)
+    with MetaApiGateway(settings_for(tmp_path), transport=httpx.MockTransport(limited)) as gw:
+        with pytest.raises(MetaApiError):
+            gw.tick("XAUUSDm")
+    assert 25 < RateLimitPause.remaining() <= 30

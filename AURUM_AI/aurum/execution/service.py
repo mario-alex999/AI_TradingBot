@@ -5,8 +5,8 @@ One pass (:meth:`ExecutionService.run_once`, the Module 08 worker step ``executi
 
 1. Take new hand-offs from Module 07's queue and record each as an execution request (RECEIVED).
 2. For every request not yet sent, run all checks (below). A request that fails a check that cannot change is REJECTED;
-   one that may pass later (stale quote, daily cap, kill switch, broker unreachable) WAITS, and EXPIRES after
-   EXECUTION_MAX_WAIT_MINUTES. One whose price is already through the entry (a limit order there cannot be placed)
+   one that may pass later (stale quote, daily cap, kill switch, broker unreachable) WAITS, and EXPIRES once that
+   problem has lasted EXECUTION_MAX_WAIT_MINUTES (counted from its first pass, not from intake). One whose price is already through the entry (a limit order there cannot be placed)
    enters at market when the price is better than the entry by one spread to EXECUTION_MARKET_ENTRY_FRACTION of the
    stop distance, and otherwise waits for the price to come back for as long as the trade idea and Module 06 allow. In dry-run mode a request that
    passes is recorded as DRY_RUN_READY and nothing is sent or reported.
@@ -91,6 +91,16 @@ class ExecutionError(Exception):
 
 class _Wait(Exception):
     """A check that may pass later."""
+
+
+LIMITED_SINCE = "waiting"   # in ``checks``: {"since": ISO UTC} = when the current run of limited waits began
+
+
+def _parse_iso(value: Any) -> datetime | None:
+    try:
+        return utc(datetime.fromisoformat(str(value))) if value else None
+    except ValueError:
+        return None
 
 
 class _WaitForPrice(_Wait):
@@ -588,8 +598,19 @@ class ExecutionService:
             row = s.get(ExecutionRequest, rid)
             if row.status not in ST.OPEN:
                 return row.status
+            # EXECUTION_MAX_WAIT_MINUTES counts from the first pass of the current run of limited waits (stale quote, cap,
+            # kill switch, broker error), not from when the request arrived: a request that waited for its price for
+            # longer than that must not expire on the first broker hiccup (one MetaApi 429) after the price came back.
+            prev = (row.checks or {}).get(LIMITED_SINCE) if isinstance(row.checks, dict) else None
+            since = prev.get("since") if isinstance(prev, dict) else None
+            if limited:
+                since = since or self.now().isoformat()
+                checks = {**checks, LIMITED_SINCE: {
+                    "ok": False, "since": since,
+                    "detail": f"waiting since {since[11:16]} UTC; expires after {max_wait} of waiting"}}
             row.checks, row.checks_run = jsonable(checks), row.checks_run + 1
-            expired = limited and self.mode == "demo" and self.now() - utc(row.first_seen_at) > max_wait
+            started = _parse_iso(since) if limited else None
+            expired = limited and self.mode == "demo" and self.now() - (started or utc(row.first_seen_at)) > max_wait
         if expired:
             return self._finish_unsent(rid, ST.EXPIRED, f"Not executed: still waiting after {max_wait} ({reason}).", checks)
         with self.write() as s:

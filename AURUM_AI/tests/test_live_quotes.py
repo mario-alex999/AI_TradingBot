@@ -118,3 +118,38 @@ def test_live_quotes_only_with_metaapi_backend(tmp_path):
     assert not live_enabled(Settings(**base, market_data_backend="metaapi", metaapi_token="t" * 20,
                                      metaapi_account_id="abcdef123", metaapi_live_quotes=False))
     assert shared_live_quotes(Settings(**base), None) is None
+
+
+class RateLimited(Exception):
+    status = 429
+
+
+def test_a_rate_limit_stops_the_pass_and_pauses_live_reads(engine):  # noqa: F811
+    """Live quotes are optional: at MetaApi's first 429 they stand down so Module 09's checks get the allowance."""
+    from aurum.gateways.metaapi_gateway import RateLimitPause
+    eng, settings = engine
+    gw, clock = FakeGateway({"EURUSDm": (1.2, 1.2002), "XAUUSDm": (2700.0, 2700.4)}), Clock()
+    live = _live(eng, settings, gw, clock)
+    live.get()
+    reads = len(gw.calls)
+
+    def limited(broker_symbol):
+        gw.calls.append(broker_symbol)
+        RateLimitPause.note(60)                  # what the gateway does on a 429
+        raise RateLimited("MetaApi rate limit reached (429)")
+    gw.tick = limited
+    clock.t += live.interval
+    assert live.get()["EURUSD"]["bid"] == 1.2    # the last live prices stay
+    assert len(gw.calls) == reads + 1            # stopped at the first 429; the other symbol was not asked
+    clock.t += live.interval
+    live.get()
+    assert len(gw.calls) == reads + 1            # paused: nothing is read until the pause ends
+    assert not gw.closed                         # the connection is kept for after the pause
+    RateLimitPause.clear()
+    clock.t += live.interval
+    live.get()
+    assert len(gw.calls) == reads + 2
+
+
+def test_live_quotes_default_to_one_read_every_five_seconds():
+    assert Settings.model_fields["metaapi_live_quote_seconds"].default == 5

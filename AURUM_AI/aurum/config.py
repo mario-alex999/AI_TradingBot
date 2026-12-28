@@ -79,7 +79,7 @@ class Settings(BaseSettings):
     metaapi_history_sync_seconds: float = Field(300, ge=0, le=86400)  # hosted API: read deal history + pending orders at most this often (0 = every pass)
     metaapi_idle_candle_check_minutes: float = Field(15, ge=0, le=1440)  # hosted API: no new candle for an hour (market closed) -> check this often (0 = every pass)
     metaapi_live_quotes: bool = True                         # quotes/stream read the live MetaApi price (read-only)
-    metaapi_live_quote_seconds: float = Field(2, ge=1, le=60)  # at most one live read per this many seconds
+    metaapi_live_quote_seconds: float = Field(5, ge=1, le=60)  # at most one live read per this many seconds (per process)
 
     # Per-person MT5 link: after signing in, a person authorises their own DEMO account and AURUM mirrors it read-only
     # through a dedicated terminal copy ("slot"). 0 slots = the feature is off. Create slots with
