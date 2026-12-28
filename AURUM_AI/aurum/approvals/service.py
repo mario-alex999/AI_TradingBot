@@ -569,6 +569,8 @@ class ApprovalService:
                 return rec
             idea = s.get(TradeIdea, req.idea_id)
             s.expunge_all()
+        original_body = body
+        req, idea, body = self._revalidate_before_approve(req, idea, who, body)
         # Slow checks against other modules, outside the write lock. Results are re-checked for staleness inside it.
         problems: list[str] = []
         risk_check = None
@@ -637,7 +639,7 @@ class ApprovalService:
                                     idea_id=req.idea_id, at=now, correlation_id=req.correlation_id,
                                     details={"approvals": prior + 1, "required": req.approvals_required})
                 response = self.request_view(req)
-                self.repo.remember(s, f"approve:{approval_id}", key, stable_hash(body), 200, response, now)
+                self.repo.remember(s, f"approve:{approval_id}", key, stable_hash(original_body), 200, response, now)
         if failure is not None:
             if closed_assessment:
                 self._cancel_assessment_later(closed_assessment, "Approval request closed: the price passed a trade level.")
@@ -648,6 +650,37 @@ class ApprovalService:
             except Exception as exc:  # noqa: BLE001 - the approval stands; the worker retries the handoff
                 log.warning("Handoff deferred to the worker", extra={"approval": approval_id, "error": str(exc)[:200]})
         return response
+
+    def _revalidate_before_approve(self, req: ApprovalRequest, idea: TradeIdea, who: Principal,
+                                   body: dict[str, Any]) -> tuple[ApprovalRequest, TradeIdea, dict[str, Any]]:
+        """With review.auto_revalidate_on_approve, a request whose risk assessment is older than risk_max_age_seconds gets
+        a fresh Module 06 assessment now, at the moment the person approves, instead of being refused. The person approved
+        the version they saw; when that is the version just replaced, the body is carried over to the new version so the
+        usual checks run against the fresh assessment: a changed size or risk fails the confirmation, a new warning must be
+        acknowledged, BLOCK/ERROR can never be approved. Nothing else is relaxed."""
+        rv = self.policy_obj().review
+        if not rv.auto_revalidate_on_approve or req.status not in (S.PENDING.value, S.UNDER_REVIEW.value):
+            return req, idea, body
+        if req.risk_decision not in ("PASS", "REVIEW") or req.expires_at <= self.now():
+            return req, idea, body
+        if req.risk_assessed_at is not None and (self.now() - req.risk_assessed_at).total_seconds() <= rv.risk_max_age_seconds:
+            return req, idea, body
+        seen_version, seen_hash = req.version, req.evidence_hash
+        try:
+            self.revalidate_risk(req.approval_id, who)
+        except ApprovalError as exc:
+            log.info("Revalidation before approval failed", extra={"approval": req.approval_id, "error": exc.message[:200]})
+            return req, idea, body
+        with self.repo.read() as s:
+            fresh = self._load(s, req.approval_id, lock=False)
+            idea = s.get(TradeIdea, fresh.idea_id)
+            s.expunge_all()
+        body = dict(body)
+        if int(body.get("request_version") or 0) == seen_version:
+            body["request_version"] = fresh.version
+        if body.get("evidence_hash") == seen_hash:
+            body["evidence_hash"] = fresh.evidence_hash
+        return fresh, idea, body
 
     def _approval_problems(self, s: Session, req: ApprovalRequest, idea_ok: bool, idea_reason: str | None,
                            risk_check: dict[str, Any] | None, quote_at: datetime | None, locks: list[dict[str, Any]] | None,
@@ -1023,7 +1056,62 @@ class ApprovalService:
         except Exception as exc:  # noqa: BLE001 - a price problem must not stop the expiry pass
             log.warning("Price-level check of open requests failed", extra={"error": str(exc)[:200]})
             closed = 0
-        return {"expired": len(expired), "expiring_soon": warned, "management_expired": m, "price_closed": closed}
+        try:
+            near = self.notify_near_entry()["notified"]
+        except Exception as exc:  # noqa: BLE001 - a reminder problem must not stop the expiry pass
+            log.warning("Near-entry reminder failed", extra={"error": str(exc)[:200]})
+            near = 0
+        return {"expired": len(expired), "expiring_soon": warned, "management_expired": m, "price_closed": closed,
+                "near_entry": near}
+
+    def notify_near_entry(self) -> dict[str, int]:
+        """One reminder per open request when the price comes within review.near_entry_alert_fraction of the stop distance
+        of the entry (ask for a BUY, bid for a SELL, as Module 09 uses). Notification only: changes no request."""
+        policy = self.policy_obj()
+        frac = policy.review.near_entry_alert_fraction
+        if self.prices is None or not frac or frac <= 0:
+            return {"checked": 0, "notified": 0}
+        now = self.now()
+        max_age = policy.review.market_data_max_age_seconds
+        with self.repo.read() as s:
+            reqs = s.execute(select(ApprovalRequest).where(ApprovalRequest.status.in_([x.value for x in OPEN]),
+                                                           ApprovalRequest.expires_at > now)).scalars().all()
+            s.expunge_all()
+        hits: list[tuple[str, Decimal]] = []
+        for req in reqs:
+            if req.entry is None or req.stop_loss is None or req.risk_decision not in ("PASS", "REVIEW"):
+                continue
+            dist = abs(req.entry - req.stop_loss)
+            if dist <= 0:
+                continue
+            try:
+                q = self.prices.current(req.symbol, now, max_age, False)
+            except Exception:  # noqa: BLE001 - no price, no reminder
+                continue
+            if q is None or (now - q["at"]).total_seconds() > max_age:
+                continue
+            buy = req.direction == "BUY"
+            price = D(q["ask" if buy else "bid"])
+            if price is None:
+                continue
+            away = (price - req.entry) if buy else (req.entry - price)     # > 0: price has not reached the entry yet
+            if away <= frac * dist:
+                hits.append((req.approval_id, price))
+        sent = 0
+        for aid, price in hits:
+            with self.repo.write() as s:
+                req = self._load(s, aid)
+                if req.status not in (S.PENDING.value, S.UNDER_REVIEW.value):
+                    continue
+                got = self.repo.notify(
+                    s, dedupe_key=f"approval.near_entry:{aid}", event_type="approval.near_entry", priority="high",
+                    title=f"Price near entry: {req.direction} {req.symbol}",
+                    message=f"Price {price} is close to the entry {req.entry} (stop {req.stop_loss}). Still waiting for "
+                            f"your decision; expires {utc(req.expires_at):%H:%M} UTC.",
+                    at=now, recipients=self._recipients(s, req.account_login), channels=policy.notifications.channels,
+                    approval_id=aid)
+                sent += 1 if got else 0
+        return {"checked": len(reqs), "notified": sent}
 
     # ==== trades that died before approval ======================================================================================
     def _level_breach(self, req: ApprovalRequest, now: datetime, max_age_seconds: float, *,

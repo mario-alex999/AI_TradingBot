@@ -17,7 +17,7 @@ One pass (:meth:`ExecutionService.run_once`, the Module 08 worker step ``executi
 4. Requests in flight (UNKNOWN, or SUBMITTING left by a crash) are reconciled against the account by client id. One that
    cannot be found goes to MANUAL_REVIEW and a person is alerted. Nothing is ever sent twice.
 5. Resting limit orders (PLACED) are watched: filled -> FILLED; cancelled when the trade idea expires or is withdrawn, a
-   kill switch covers it, a person cancels it, the take-profit is reached before the entry, EXECUTION_LIMIT_MAX_HOURS
+   kill switch or a Module 06 lock covers it, a person cancels it, the take-profit is reached before the entry, EXECUTION_LIMIT_MAX_HOURS
    pass, or the mode is no longer demo. A cancel may be sent again on a later pass (it only ever reduces exposure); the
    order itself never is.
 6. Positions Module 09 opened are synchronised into Module 07, and the account is compared with AURUM's records;
@@ -167,6 +167,16 @@ class Module06Check:
 
     def consume(self, assessment_id: str, reason: str, correlation_id: str | None) -> None:
         self._svc().set_assessment_state(assessment_id, "consumed", SERVICE_NAME, reason, correlation_id)
+
+    def active_locks(self, symbol: str | None, account_login: str | None) -> list[dict[str, Any]]:
+        """Module 06 locks that cover this symbol on this account (global, the account, or the instrument). Read-only."""
+        out = []
+        for lk in self._svc().locks(False).get("active") or []:
+            scope, value = lk.get("scope"), lk.get("scope_value")
+            if scope == "global" or (scope == "account" and (value is None or str(value) == str(account_login or ""))) \
+                    or (scope == "instrument" and symbol and str(value or "").upper() == symbol.upper()):
+                out.append(lk)
+        return out
 
 
 class ExecutionService:
@@ -1142,6 +1152,10 @@ class ExecutionService:
         blocked = self._blocked_by(ExecutionRequest(symbol=snap["symbol"], account_login=snap["account_login"]), account.login)
         if blocked:
             return "Stopped by " + "; ".join(blocked)
+        locks = self._risk_locks(snap["symbol"], snap["account_login"] or account.login)
+        if locks:
+            return ("Cancelled because Module 06 locked new trading: "
+                    + "; ".join(str(lk.get("reason") or lk.get("scope")) for lk in locks)[:600] + ".")
         if self.mode != "demo":
             return f"Execution mode is now {self.mode}; resting orders are cancelled outside demo mode."
         exp = utc(snap["order_expires_at"])
@@ -1164,6 +1178,19 @@ class ExecutionService:
                     return (f"The price reached the take-profit ({tp}) before the entry filled; the setup has played "
                             f"out without this trade.")
         return None
+
+    def _risk_locks(self, symbol: str | None, account_login: str | None) -> list[dict[str, Any]]:
+        """Active Module 06 locks covering a resting order. A lock appearing after approval (daily loss limit, a manual
+        lock) means Module 06 would no longer allow this trade, so the order that has not filled yet is cancelled. Empty
+        when Module 06 cannot be asked (the order is then left as it is; its other cancel conditions still apply)."""
+        fn = getattr(self.risk, "active_locks", None)
+        if fn is None:
+            return []
+        try:
+            return list(fn(symbol, account_login) or [])
+        except Exception as exc:  # noqa: BLE001 - a Module 06 read problem must not stop the watch pass
+            log.warning("Module 06 locks unavailable for the resting-order check", extra={"error": str(exc)[:200]})
+            return []
 
     def _cancel_order(self, rid: str, order_id: str, reason: str, broker: BrokerAdapter, settle: bool = True) -> str:
         """Cancels a resting order. A cancel only ever reduces exposure, so one that fails or times out is tried again on

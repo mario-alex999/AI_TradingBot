@@ -33,6 +33,13 @@ class Risk09:
             raise RuntimeError("ASSESSMENT_NOT_VALID")
         self.consumed.append(assessment_id)
 
+    def active_locks(self, symbol: Any, account_login: Any) -> list[dict[str, Any]]:
+        if self.fake.unavailable:
+            raise RuntimeError("Module 06 is unavailable (test)")
+        return [lk for lk in self.fake.locks if lk.get("scope") == "global"
+                or (lk.get("scope") == "account" and str(lk.get("scope_value")) == str(account_login))
+                or (lk.get("scope") == "instrument" and lk.get("scope_value") == symbol)]
+
 
 def settings(**over: Any) -> SimpleNamespace:
     base = dict(execution_mode="demo", execution_allowed_logins="1001", execution_limit_max_hours=24,

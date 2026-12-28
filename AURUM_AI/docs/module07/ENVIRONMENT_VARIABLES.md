@@ -59,12 +59,17 @@ or set `VITE_ENABLE_MOCK_DATA=false`.
 These are settings rather than environment variables, listed here for completeness. The defaults are in
 `aurum/approvals/policy.py`:
 - `expiry`: `by_timeframe` minutes, symbol, strategy and high-volatility overrides, `min_minutes`, `max_minutes`,
-  `honour_idea_expiry`, `expiring_soon_minutes`.
+  `honour_idea_expiry`, `until_idea_expiry` (false in code, true in the seed and the live policy: keep the request open
+  until the trade idea expires, capped at `max_minutes`), `expiring_soon_minutes`.
 - `review`:
   - `risk_review_policy` (`acknowledge` | `block`), `risk_max_age_seconds` (300), `market_data_max_age_seconds` (120; with
     `MARKET_DATA_BACKEND=metaapi` and `METAAPI_LIVE_QUOTES=true` a fresh live broker price also satisfies it).
   - `close_when_price_passes_levels` (true): close an open request (`INVALIDATED`, with the reason) once the price reaches
     its stop-loss or take-profit. With `false` the request stays open but still cannot be approved.
+  - `auto_revalidate_on_approve` (false in code, true in the seed): redo an assessment older than `risk_max_age_seconds`
+    at the moment of approval instead of refusing it; a changed size, risk or warning still refuses.
+  - `near_entry_alert_fraction` (0 in code, 0.5 in the seed): one reminder when the price is within this fraction of
+    the stop distance of the entry while the request is open.
   - `require_comment_on_approve`, `rejection_reasons`, `required_evidence`.
   - `multi_person` (`enabled`, `required_approvals`, `min_risk_pct`), `reviewers_see_assigned_only`.
 - `handoff`: `revalidate_risk` (`always` | `if_older_than`), `revalidate_if_older_than_seconds`, `allowed_accounts`.
