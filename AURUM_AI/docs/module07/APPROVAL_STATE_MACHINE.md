@@ -132,7 +132,8 @@ symbol override, the strategy override and the high-volatility override. The res
 `[min_minutes, max_minutes]`. If the idea has its own earlier expiry, that wins. The worker expires due requests and
 sends an "expiring soon" notification `expiring_soon_minutes` before the deadline.
 
-With `expiry.until_idea_expiry: true` (set in `config/approvals.yaml` and in the live policy since version 2) the
+With `expiry.until_idea_expiry: true` (set in `config/approvals.yaml`; on a running system an administrator turns it
+on in **Settings > Notifications > Approval timing**, which saves a new audited policy version) the
 timeframe windows are not used: the request stays open until the trade idea itself expires (Module 05's
 `expiry_candles`, about 2 hours for an M15 setup and 8 hours for an H1 setup), capped at `max_minutes` and at
 `high_volatility_minutes` when that applies. A setup is usually found well before price reaches its entry, so this leaves
