@@ -64,6 +64,21 @@ def test_demo_limit_order_end_to_end(x):
     assert x.actions() == ["BUY_LIMIT"]                                      # never a market order
 
 
+def test_mt5_done_for_a_limit_order_means_placed_not_filled(x):
+    """MT5 (and MetaApi) answer TRADE_RETCODE_DONE when a pending order is accepted. That is not a fill."""
+    aid = x.approved()
+    x.broker.limit_done = True
+    x.svc.run_once()
+    row = x.only()
+    assert row["status"] == ST.PLACED and row["broker_order_id"] and row["position_id"] is None
+    assert not row["position_open"] and x.status07(aid) == "EXECUTION_SUBMITTED"
+    x.svc.run_once()                                                        # watched as a resting order
+    assert x.only()["status"] == ST.PLACED and len(x.broker.sent) == 1
+    x.reach_entry()
+    x.svc.run_once()
+    assert x.only()["status"] == ST.FILLED and x.status07(aid) == "EXECUTED"
+
+
 def test_dry_run_checks_everything_and_sends_nothing(x):
     x.make(execution_mode="dry_run")
     aid = x.approved()

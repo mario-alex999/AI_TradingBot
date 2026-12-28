@@ -48,6 +48,7 @@ class MockBroker:
         self.refuse: tuple[str, str] | None = None   # (stringCode, message) for the next send
         self.ambiguous = False                  # send raises BrokerAmbiguous, nothing happens at the broker
         self.ambiguous_after_fill = False       # send raises BrokerAmbiguous, but the order WAS executed
+        self.limit_done = False                 # answer a placed limit order with TRADE_RETCODE_DONE, as MT5 does
         self.partial_fraction: Decimal | None = None
         self.quote_age_seconds = 1
         self.prices: dict[str, tuple[Decimal, Decimal]] = {"EURUSD": (Decimal("1.10000"), Decimal("1.10010")),
@@ -195,7 +196,8 @@ class MockBroker:
                                     {"stringCode": "TRADE_RETCODE_INVALID_PRICE", "message": "Invalid price"})
             self.pending.append(BrokerOrder(oid, ins.symbol, f"ORDER_TYPE_{ins.action}", ins.volume or Decimal(0), price,
                                             ins.stop_loss, ins.take_profit, ins.client_id))
-            result = TradeResult("placed", "TRADE_RETCODE_PLACED", "Order placed", oid, None)
+            result = (TradeResult("done", "TRADE_RETCODE_DONE", "Request completed", oid, None) if self.limit_done
+                      else TradeResult("placed", "TRADE_RETCODE_PLACED", "Order placed", oid, None))
             if self.ambiguous_after_fill:
                 raise BrokerAmbiguous("Mock timeout after the broker placed the order (test).")
             return result

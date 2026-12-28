@@ -960,6 +960,10 @@ class ExecutionService:
         fill: dict[str, Any] = {"broker_order_id": result.order_id, "position_id": result.position_id or None}
         if kind == "trade":
             target = {"done": ST.FILLED, "partial": ST.PARTIALLY_FILLED, "placed": ST.PLACED}[result.outcome]
+            if str(action or "").endswith("_LIMIT"):
+                # MT5 answers TRADE_RETCODE_DONE (not PLACED) when a pending order is accepted: "done" means the order
+                # is at the broker, not that it filled. Only a position with its client id proves a fill.
+                target = ST.PLACED
             pos = self._find_position(broker, row.client_id, result.position_id)   # confirm with broker records
             if pos is not None:
                 fill.update(position_id=pos.position_id, executed_volume=pos.volume, fill_price=pos.open_price,

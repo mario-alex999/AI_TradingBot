@@ -143,6 +143,9 @@ them. The lines come from Module 07 and Module 09 records; nothing is computed i
   `strategyId_positionId_orderId` shape; 20 characters, the size of the `client_id` column, and 25 with the comment
   `AURUM`, within MetaApi's 26) and AURUM's magic
   number `909090`.
+* MT5 answers `TRADE_RETCODE_DONE` (not `PLACED`) when it accepts a pending order, so for a limit order a `DONE`
+  answer means `PLACED`; only a position carrying the order's `clientId` counts as a fill. (Until 2026-12-28 a `DONE`
+  answer was recorded as `FILLED`, which hid the order from the resting-order watch and the chart.)
 * When MetaApi refuses a request (for example `ValidationError`), the parameters it names in `details` are added to the
   request's message and kept on the attempt row, so the cause is visible on the dashboard.
 * The request is claimed with a version-checked update under a database advisory lock, so two workers can never both
