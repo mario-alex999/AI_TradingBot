@@ -5,6 +5,11 @@ The hosted worker stores prices only on each worker tick (about every 2 minutes)
 ``METAAPI_LIVE_QUOTE_SECONDS`` per server instance, and ``MarketQueries.quotes`` lays them over the stored quotes.
 The quote stream polls every second, so the dashboard follows the broker within a few seconds.
 
+These reads are optional, and they share MetaApi's rate limit with Module 09's checks before an approved trade is placed.
+So when MetaApi answers 429 (rate limit) to any read in this server process, live quotes stand down for the time MetaApi
+asks (at least 30 s, at most 5 minutes) and the dashboard shows the stored quotes meanwhile. A pass also stops at its first
+429 instead of asking for the remaining symbols.
+
 Read-only like the rest of Module 01: it only calls the GET ``current-price`` path of the MetaApi gateway, writes
 nothing to the database, and keeps nothing but the last prices in memory. Any MetaApi problem is logged and the
 stored quotes are shown unchanged.
@@ -43,7 +48,7 @@ class LiveQuotes:
                  clock: Callable[[], float] = time.monotonic):
         self.settings = settings
         self.engine = engine
-        self.interval = float(getattr(settings, "metaapi_live_quote_seconds", 2.0))
+        self.interval = float(getattr(settings, "metaapi_live_quote_seconds", 5.0))
         self._factory = gateway_factory or self._default_factory
         self._clock = clock
         self._lock = threading.Lock()
@@ -100,6 +105,9 @@ class LiveQuotes:
             now = self._clock()
             if self._fetched_at is not None and now - self._fetched_at < self.interval:
                 return dict(self._ticks)
+            from aurum.gateways.metaapi_gateway import RateLimitPause
+            if RateLimitPause.remaining() > 0:
+                return dict(self._ticks)   # MetaApi is rate limiting: leave its allowance to Module 09
             self._fetched_at = now
             gw = self._connect(now)
             if gw is None:
@@ -109,6 +117,10 @@ class LiveQuotes:
                 try:
                     t = gw.tick(broker)
                 except Exception as exc:  # noqa: BLE001
+                    if getattr(exc, "status", None) == 429:
+                        log.warning("Live MetaApi quotes paused for %.0f s: MetaApi rate limit (429)",
+                                    RateLimitPause.remaining())
+                        return dict(self._ticks)   # keep the connection; ask again once the pause ends
                     failures += 1
                     log.warning("Live MetaApi quote for %s failed: %s", symbol, exc)
                     continue

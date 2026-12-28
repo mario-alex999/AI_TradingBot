@@ -2,7 +2,7 @@
 
 Read-only FastAPI endpoints under `/api/v1`, computed from what Module 01 has stored. Nothing here writes to the
 database. The one exception to "stored only": with `MARKET_DATA_BACKEND=metaapi`, quotes and the quote stream also
-read MetaApi's current price (GET only, at most once every `METAAPI_LIVE_QUOTE_SECONDS`), see
+read MetaApi's current price (GET only, at most once every `METAAPI_LIVE_QUOTE_SECONDS`, paused while MetaApi rate limits), see
 [BROKER_METAAPI.md](BROKER_METAAPI.md). Stored ticks more than 2 min in the future are ignored everywhere.
 
 | Endpoint | Returns |

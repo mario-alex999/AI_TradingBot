@@ -104,6 +104,14 @@ the gateway from `MARKET_DATA_BACKEND`.
   checks every second, so the dashboard follows the broker within a few seconds. These live reads use the same GET
   `current-price` path, write nothing to the database, and fall back to the stored quotes if MetaApi does not answer
   (a failed connection is retried after 60 s). `METAAPI_LIVE_QUOTES=false` turns them off.
+* **Rate limit (429)**: MetaApi limits how many requests one token may send. The dashboard's live quotes were the
+  biggest user (on 2026-12-28 about 1,460 of some 2,200 MetaApi reads an hour, at the former 2-second interval), and a
+  429 during Module 09's checks once ended an approved trade's wait. Now the gateway reads MetaApi's
+  `recommendedRetryTime` (or `Retry-After`) from every 429, and the server process that got it pauses its live quotes for
+  that long (at least 30 s, at most 5 minutes). A live pass also stops at its first 429. The dashboard shows the stored
+  quotes during the pause. Module 09's checks are never paused. They run first in each worker tick and simply try
+  again on the next tick, and one failed read no longer uses up a request's `EXECUTION_MAX_WAIT_MINUTES` (see
+  MODULE_09_EXECUTION.md).
 * **Approval freshness check** (Module 07): when the stored quote is older than the approval policy's
   `market_data_max_age_seconds` (120 s), the approval and handoff checks use the time of this live price instead if it
   is newer. The 120 s limit is unchanged and applies to the live price too; a price more than 2 minutes in the future
@@ -138,7 +146,7 @@ the gateway from `MARKET_DATA_BACKEND`.
 | `METAAPI_CANDLE_TIMEOUT_SECONDS` | 4 | Hosted API: the longest one try of a candle request may take (a normal answer takes well under 1 s) |
 | `METAAPI_CANDLE_RETRIES` | 2 | Hosted API: extra tries, each on a new connection, after a candle request times out; then the instrument's other timeframes wait for the next pass |
 | `METAAPI_LIVE_QUOTES` | true | Quotes, the quote stream and the Module 07 market-data freshness check read MetaApi's current price as well as the stored ticks |
-| `METAAPI_LIVE_QUOTE_SECONDS` | 2 | At most one live price read per this many seconds, shared by every open dashboard |
+| `METAAPI_LIVE_QUOTE_SECONDS` | 5 | At most one live price read (one request per instrument) per this many seconds per server instance, shared by every dashboard it serves; paused while MetaApi answers 429 |
 
 ## Cost and limits
 
@@ -169,7 +177,10 @@ covered by this backend.
 
 `tests/test_live_quotes.py` covers the live dashboard quotes with a fake gateway: the live price replaces an older
 stored tick, reads are rate-limited and share one connection, a MetaApi failure falls back to stored quotes, live
-quotes are on only with this backend, and a future-dated stored tick is never the latest quote.
+quotes are on only with this backend, a future-dated stored tick is never the latest quote, a rate limit stops the
+pass and pauses live reads until MetaApi's retry time (keeping the connection and the last prices), and the 5-second
+default. `tests/test_metaapi_gateway.py` also checks that a 429 carries MetaApi's retry time and starts the pause (30 s
+when MetaApi gives none).
 
 These tests do not reach MetaApi itself. The REST paths follow MetaApi's documentation. They were confirmed live on
 2026-12-16: every read path answered 200 for an Exness MT5 demo through the London region. To check your own account,

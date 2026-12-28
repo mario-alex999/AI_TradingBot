@@ -56,7 +56,7 @@ There is no `live` mode.
 ## State machine
 
 ```
-RECEIVED ──► WAITING ──► (expires after EXECUTION_MAX_WAIT_MINUTES) EXPIRED
+RECEIVED ──► WAITING ──► (expires after EXECUTION_MAX_WAIT_MINUTES of the same problem) EXPIRED
    │            │          (a wait for the price to come back to the entry has no such limit: see below)
    │            └──► SUBMITTING
    ├──► DRY_RUN_READY (dry run only)
@@ -195,7 +195,7 @@ the person's name; it publishes `execution.kill_switch.activated` / `reset` and 
 | `METAAPI_EXTRA_ACCOUNT_TOKENS` | blank | Secret. `accountId=token,...` for an extra account under another MetaApi login; used for both its mirror and its orders. Others use `METAAPI_TOKEN` / `EXECUTION_METAAPI_TOKEN`. |
 | `EXECUTION_LIMIT_MAX_HOURS` | `24` | A limit order never rests longer than this, even when the trade idea is valid for longer. |
 | `EXECUTION_MARKET_ENTRY_FRACTION` | `0.25` | When the price is already better than the entry by at least one spread and by at most this share of the entry-to-stop distance, enter at market instead of waiting. `0` = limit orders only. |
-| `EXECUTION_MAX_WAIT_MINUTES` | `10` | A request held before placing (stale quote, kill switch, daily cap, broker down) expires after this long. Waiting for the price to come back to the entry is not limited by it. |
+| `EXECUTION_MAX_WAIT_MINUTES` | `10` | A request held before placing (stale quote, kill switch, daily cap, broker down or rate limited) expires once that problem has lasted this long, counted from its first pass (shown as the `waiting` check), not from when the request arrived. Waiting for the price to come back to the entry is not limited by it. |
 | `EXECUTION_MAX_ORDERS_PER_DAY` | `5` | Orders placed per UTC day. |
 | `EXECUTION_QUOTE_MAX_AGE_SECONDS` | `30` | Older quotes mean wait. |
 | `EXECUTION_MAX_SPREAD_FRACTION` | `0.3` | Spread limit as a share of the stop distance. |
@@ -343,6 +343,7 @@ validation refusal), `tests/execution/test_execution_api.py` (sign-in,
 roles, human-only controls, cancel endpoint, no order endpoint, two administrators each limited to their own account), `tests/execution/test_two_accounts.py` (one
 request per account, each admin approves only their own, an order goes only to its own account's connection, a
 disconnected account waits, positions compared per account, an idea update replaces every account's request, one-account
-set-up unchanged), `aurum-frontend/src/test/execution.test.tsx` (dashboard,
+set-up unchanged), the wait limit (one broker error after a 30-minute price wait does not expire the request; a broker
+problem lasting past the limit still does), `aurum-frontend/src/test/execution.test.tsx` (dashboard,
 waiting order and Cancel limit order) and `aurum-frontend/src/test/approvals.test.tsx` (the approval dialog says it is a
 limit order).

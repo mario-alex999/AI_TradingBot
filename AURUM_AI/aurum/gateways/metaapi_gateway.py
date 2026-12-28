@@ -100,10 +100,58 @@ def _int_id(v: Any) -> int:
 class MetaApiError(MT5ConnectionError):
     """MetaApi refused or failed a request. The message never contains the token."""
 
-    def __init__(self, message: str, status: int | None = None, timed_out: bool = False):
+    def __init__(self, message: str, status: int | None = None, timed_out: bool = False,
+                 retry_after: float | None = None):
         super().__init__(message)
         self.status = status
         self.timed_out = timed_out
+        self.retry_after = retry_after          # 429: seconds MetaApi asked us to wait before the next request
+
+    @property
+    def rate_limited(self) -> bool:
+        return self.status == 429
+
+
+RATE_LIMIT_MIN_PAUSE_SECONDS = 30.0
+RATE_LIMIT_MAX_PAUSE_SECONDS = 300.0
+
+
+def retry_after_seconds(resp: httpx.Response, now: datetime | None = None) -> float | None:
+    """How long a 429 asks us to wait: MetaApi's ``metadata.recommendedRetryTime`` (UTC time), else ``Retry-After``."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        body = resp.json()
+        when = parse_time(((body or {}).get("metadata") or {}).get("recommendedRetryTime")) if isinstance(body, dict) else None
+        if when is not None:
+            return max(0.0, (when - now).total_seconds())
+    except (ValueError, AttributeError, TypeError):
+        pass
+    header = resp.headers.get("retry-after")
+    try:
+        return max(0.0, float(header)) if header else None
+    except ValueError:
+        return None
+
+
+class RateLimitPause:
+    """Process-wide note that MetaApi is rate limiting this token. Optional reads (the dashboard's live quotes) stand
+    down until it ends, so the reads that matter (Module 09's checks) get MetaApi's remaining allowance."""
+
+    _until = 0.0
+
+    @classmethod
+    def note(cls, seconds: float | None, clock: Any = time.monotonic) -> float:
+        pause = min(max(seconds or 0.0, RATE_LIMIT_MIN_PAUSE_SECONDS), RATE_LIMIT_MAX_PAUSE_SECONDS)
+        cls._until = max(cls._until, clock() + pause)
+        return pause
+
+    @classmethod
+    def remaining(cls, clock: Any = time.monotonic) -> float:
+        return max(0.0, cls._until - clock())
+
+    @classmethod
+    def clear(cls) -> None:
+        cls._until = 0.0
 
 
 class MetaApiHttp:
@@ -167,7 +215,10 @@ class MetaApiHttp:
         if resp.status_code == 404:
             raise MetaApiError(f"MetaApi found nothing for the {what} (404).", 404)
         if resp.status_code == 429:
-            raise MetaApiError(f"MetaApi rate limit reached during the {what} (429). Read less often.", 429)
+            wait = retry_after_seconds(resp)
+            RateLimitPause.note(wait)
+            raise MetaApiError(f"MetaApi rate limit reached during the {what} (429). Read less often.", 429,
+                               retry_after=wait)
         if resp.status_code >= 400:
             detail = ""
             try:
