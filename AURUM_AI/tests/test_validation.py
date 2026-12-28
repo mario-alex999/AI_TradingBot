@@ -207,3 +207,79 @@ def test_shipped_instruments_yaml_loads():
     assert set(inst) >= {"EURUSD", "GBPUSD", "XAUUSD", "US30"}
     assert all(i.trading_hours.timezone == "America/New_York" for i in inst.values())
     assert all(i.trading_hours.rollover_quiet for i in inst.values())     # FX rollover quiet window from defaults
+
+
+# --------------------------------------------------------------------------- holidays as trading days, early closes
+def _shipped(symbol):
+    from aurum.config import PROJECT_ROOT, load_instruments
+    return load_instruments(PROJECT_ROOT / "config" / "instruments.yaml")[symbol].trading_hours
+
+
+def _around_gap(last_before, first_after, step_min, tf, n=60):
+    step = timedelta(minutes=step_min)
+    before = candle_frame(last_before - step * (n - 1), n, step_min, tf)
+    after = candle_frame(first_after, n, step_min, tf)
+    return pd.concat([before, after], ignore_index=True)
+
+
+UTC = timezone.utc
+# Stored Exness candles over Christmas 2026: (symbol, timeframe, minutes, last candle before, first candle after)
+CHRISTMAS_2026 = [
+    ("EURUSD", "M5", 5, datetime(2026, 12, 24, 21, 55, tzinfo=UTC), datetime(2026, 12, 27, 22, 5, tzinfo=UTC)),
+    ("EURUSD", "H1", 60, datetime(2026, 12, 24, 21, tzinfo=UTC), datetime(2026, 12, 27, 22, tzinfo=UTC)),
+    ("EURUSD", "H4", 240, datetime(2026, 12, 24, 20, tzinfo=UTC), datetime(2026, 12, 27, 20, tzinfo=UTC)),
+    ("GBPUSD", "H4", 240, datetime(2026, 12, 24, 20, tzinfo=UTC), datetime(2026, 12, 27, 20, tzinfo=UTC)),
+    ("XAUUSD", "M5", 5, datetime(2026, 12, 24, 18, 40, tzinfo=UTC), datetime(2026, 12, 27, 23, tzinfo=UTC)),
+    ("XAUUSD", "H1", 60, datetime(2026, 12, 24, 18, tzinfo=UTC), datetime(2026, 12, 27, 23, tzinfo=UTC)),
+    ("XAUUSD", "H4", 240, datetime(2026, 12, 24, 16, tzinfo=UTC), datetime(2026, 12, 27, 20, tzinfo=UTC)),
+    ("US30", "M5", 5, datetime(2026, 12, 24, 18, 10, tzinfo=UTC), datetime(2026, 12, 27, 23, tzinfo=UTC)),
+    ("US30", "H1", 60, datetime(2026, 12, 24, 18, tzinfo=UTC), datetime(2026, 12, 27, 23, tzinfo=UTC)),
+    ("US30", "H4", 240, datetime(2026, 12, 24, 16, tzinfo=UTC), datetime(2026, 12, 27, 20, tzinfo=UTC)),
+]
+
+
+@pytest.mark.parametrize("symbol,tf,minutes,last_before,first_after", CHRISTMAS_2026)
+def test_christmas_2026_gap_is_a_closure(symbol, tf, minutes, last_before, first_after):
+    res = V.validate(_around_gap(last_before, first_after, minutes, tf), tf, _shipped(symbol))
+    assert "missing_candles" not in res.counts, res.issues
+    assert res.counts["market_closure_gap"] == 1
+
+
+def test_holiday_starts_at_trading_day_start_the_evening_before():
+    h = _shipped("EURUSD")
+    assert is_market_open(datetime(2026, 12, 24, 21, 30, tzinfo=UTC), h)       # 16:30 New York, Christmas Eve
+    assert not is_market_open(datetime(2026, 12, 24, 23, 0, tzinfo=UTC), h)    # 18:00 New York = Christmas trading day
+    assert not is_market_open(datetime(2026, 12, 31, 23, 0, tzinfo=UTC), h)    # New Year's Day 2027 trading day
+    # the evening after a weekday holiday is the next trading day: open again
+    hol = TradingHours.from_dict({"timezone": "America/New_York", "weekly_close": "FRI 17:00",
+                                  "weekly_open": "SUN 17:05", "holidays": ["2026-01-01"], "trading_day_start": "17:00"})
+    assert not is_market_open(datetime(2026, 1, 1, 15, 0, tzinfo=UTC), hol)    # Thu 1 Jan 10:00 New York
+    assert is_market_open(datetime(2026, 1, 1, 23, 0, tzinfo=UTC), hol)        # Thu 18:00 New York = 2 Jan trading day
+
+
+def test_holiday_without_trading_day_start_stays_a_calendar_day():
+    hol = TradingHours.from_dict({"timezone": "America/New_York", "holidays": ["2026-01-01"]})
+    assert is_market_open(datetime(2026, 1, 1, 3, 0, tzinfo=UTC), hol)         # 31 Dec 22:00 New York
+    assert not is_market_open(datetime(2026, 1, 1, 6, 0, tzinfo=UTC), hol)
+
+
+def test_early_close_lasts_until_trading_day_start():
+    h = TradingHours.from_dict({"timezone": "America/New_York", "daily_breaks": [["17:00", "18:00"]],
+                                "trading_day_start": "17:00", "early_closes": {"2026-12-30": "13:45"}})
+    assert is_market_open(datetime(2026, 12, 30, 18, 40, tzinfo=UTC), h)       # 13:40 New York
+    assert not is_market_open(datetime(2026, 12, 30, 18, 50, tzinfo=UTC), h)   # 13:50 New York
+    assert is_market_open(datetime(2026, 12, 30, 23, 30, tzinfo=UTC), h)       # 18:30 New York, next trading day
+    assert is_market_open(datetime(2026, 12, 29, 18, 50, tzinfo=UTC), h)       # other days are normal
+
+
+def test_real_gaps_around_the_holiday_still_count():
+    # an hour missing on Christmas Eve afternoon, before the FX close, is still a data problem
+    last, first = datetime(2026, 12, 24, 21, tzinfo=UTC), datetime(2026, 12, 27, 22, tzinfo=UTC)
+    df = _around_gap(last, first, 60, "H1")
+    df = df[df["ts_utc"] != pd.Timestamp(datetime(2026, 12, 24, 15, tzinfo=UTC))].reset_index(drop=True)
+    res = V.validate(df, "H1", _shipped("EURUSD"))
+    assert res.counts.get("missing_candles") == 1
+    # and gold missing a bar before its 13:45 New York early close
+    df = _around_gap(datetime(2026, 12, 24, 18, tzinfo=UTC), datetime(2026, 12, 27, 23, tzinfo=UTC), 60, "H1")
+    df = df[df["ts_utc"] != pd.Timestamp(datetime(2026, 12, 24, 16, tzinfo=UTC))].reset_index(drop=True)
+    assert V.validate(df, "H1", _shipped("XAUUSD")).counts.get("missing_candles") == 1

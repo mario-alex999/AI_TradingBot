@@ -11,6 +11,11 @@
 #   weekly_close / weekly_open : "<DAY> HH:MM"  (DAY = MON..SUN)
 #   daily_breaks               : list of ["HH:MM", "HH:MM"] windows when the market is closed every day
 #   holidays                   : list of YYYY-MM-DD dates treated as closed all day
+#   trading_day_start          : "HH:MM" when a trading day begins on the previous calendar day (FX: 17:00 New York).
+#                                With it, a holiday closes the market from that time the day before until that time on
+#                                the holiday, so the evening before Christmas or New Year's Day is a closure, not a gap.
+#   early_closes               : {"YYYY-MM-DD": "HH:MM"}: the market closes early that day and stays closed until
+#                                trading_day_start (e.g. gold and US30 on Christmas Eve).
 #   rollover_quiet             : list of ["HH:MM", "HH:MM"] windows when the market is OPEN but the broker may print no
 #                                candle (FX daily rollover). A missing candle wholly inside one is a rollover gap (info),
 #                                not an unexpected gap, so it no longer blocks trade ideas. Gaps at other times still count.
@@ -29,6 +34,7 @@ defaults:
     daily_breaks: []
     rollover_quiet: [["17:00", "17:30"]]   # 22:00-22:30 UTC in winter, 21:00-21:30 UTC in summer
     holidays: ["2026-12-25", "2027-01-01"]
+    trading_day_start: "17:00"             # holiday closures start 17:00 New York the day before
 
 instruments:
   EURUSD:
@@ -53,6 +59,7 @@ instruments:
       weekly_open: "SUN 18:00"
       daily_breaks: [["17:00", "18:00"]]
       holidays: ["2025-04-18", "2025-12-25", "2026-01-01", "2026-04-03", "2026-12-25", "2027-01-01", "2027-03-26"]
+      early_closes: {"2026-12-24": "13:45"}  # Exness gold stopped 13:45 New York on Christmas Eve 2026
 
   US30:
     broker_symbol: US30m
@@ -64,3 +71,4 @@ instruments:
       weekly_open: "SUN 18:00"
       daily_breaks: [["17:00", "18:00"]]
       holidays: ["2025-04-18", "2025-12-25", "2026-01-01", "2026-04-03", "2026-12-25", "2027-01-01", "2027-03-26"]
+      early_closes: {"2026-12-24": "13:15"}  # Exness US30 stopped 13:15 New York on Christmas Eve 2026
