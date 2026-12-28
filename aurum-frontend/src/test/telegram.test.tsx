@@ -39,3 +39,46 @@ describe('Settings > Notifications > Telegram', () => {
     expect(await screen.findByRole('button', { name: 'Link Telegram' })).toBeInTheDocument();
   });
 });
+
+describe('Settings > Notifications > Approval timing', () => {
+  const nyx = { ...clinton, username: 'admin', permissions: ['approvals:view', 'approvals:decide', 'approvals:policy'], accountScope: null };
+  const policy = {
+    version: 1,
+    policy: {
+      expiry: { byTimeframe: { M15: 15, H1: 60 }, minMinutes: 2, maxMinutes: 1440, expiringSoonMinutes: 2, honourIdeaExpiry: true },
+      review: { riskReviewPolicy: 'acknowledge', riskMaxAgeSeconds: 300, marketDataMaxAgeSeconds: 120, rejectionReasons: ['other'],
+        requireCommentOnApprove: false, multiPerson: { enabled: false, requiredApprovals: 2 } },
+      management: { expiryMinutes: 15, allowStopWidening: false, emergency: { confirmationPhrase: 'CLOSE {symbol}', allowSelfAuthorisation: true } },
+      notifications: { channels: { inApp: true } },
+    },
+    history: [],
+  };
+
+  it('saves a new policy version with the three switches on and everything else unchanged', async () => {
+    let sent: Record<string, unknown> | null = null;
+    mockApi({
+      'GET /telegram/link': status(false),
+      'GET /approvals/policy': policy,
+      'PUT /approvals/policy': (c: { data: string }) => { sent = JSON.parse(c.data); return { status: 200, data: { ...policy, version: 2 } }; },
+    });
+    renderWithProviders(<SettingsPage />, { route: '/settings?tab=notifications', mock: false, user: nyx });
+    fireEvent.click(await screen.findByRole('switch', { name: /Keep requests open until the setup expires/ }));
+    fireEvent.click(screen.getByRole('switch', { name: /Redo the risk check/ }));
+    fireEvent.click(screen.getByRole('switch', { name: /Remind me when price nears/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).not.toBeNull());
+    const body = sent as unknown as { policy: typeof policy.policy & Record<string, Record<string, unknown>>; expectedVersion: number; reason: string };
+    expect(body.expectedVersion).toBe(1);
+    expect(body.reason.length).toBeGreaterThan(5);
+    expect(body.policy.expiry).toMatchObject({ untilIdeaExpiry: true, byTimeframe: { M15: 15, H1: 60 } });
+    expect(body.policy.review).toMatchObject({ autoRevalidateOnApprove: true, nearEntryAlertFraction: '0.5', riskMaxAgeSeconds: 300 });
+    expect(body.policy.management).toEqual(policy.policy.management);
+  });
+
+  it('is hidden without the policy permission', async () => {
+    mockApi({ 'GET /telegram/link': status(false), 'GET /approvals/policy': policy });
+    renderWithProviders(<SettingsPage />, { route: '/settings?tab=notifications', mock: false, user: clinton });
+    expect(await screen.findByText(/486472520/)).toBeInTheDocument();
+    expect(screen.queryByText('Approval timing')).not.toBeInTheDocument();
+  });
+});

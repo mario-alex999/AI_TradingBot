@@ -59,7 +59,8 @@ or set `VITE_ENABLE_MOCK_DATA=false`.
 These are settings rather than environment variables, listed here for completeness. The defaults are in
 `aurum/approvals/policy.py`:
 - `expiry`: `by_timeframe` minutes, symbol, strategy and high-volatility overrides, `min_minutes`, `max_minutes`,
-  `honour_idea_expiry`, `until_idea_expiry` (false in code, true in the seed and the live policy: keep the request open
+  `honour_idea_expiry`, `until_idea_expiry` (false in code, true in the seed; switch it in Settings > Notifications >
+  Approval timing: keep the request open
   until the trade idea expires, capped at `max_minutes`), `expiring_soon_minutes`.
 - `review`:
   - `risk_review_policy` (`acknowledge` | `block`), `risk_max_age_seconds` (300), `market_data_max_age_seconds` (120; with

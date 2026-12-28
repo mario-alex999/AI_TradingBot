@@ -173,3 +173,22 @@ def test_reminder_skips_approved_requests(e):
     e.approve(aid)
     e.svc.prices.bid, e.svc.prices.ask = Decimal("1.10000"), Decimal("1.10010")
     assert e.svc.expire_due()["near_entry"] == 0
+
+
+def test_dashboard_round_trip_of_the_policy_keeps_every_value():
+    """Settings > Approval timing sends the camelCase policy it read back through PUT /approvals/policy."""
+    import json
+
+    from aurum.api.app import camelize
+    from aurum.api.routes.risk import snake
+    p = Policy()
+    p.expiry.by_symbol = {"XAUUSD": 30}
+    shown = json.loads(json.dumps(camelize(p.dump())))
+    shown["expiry"]["untilIdeaExpiry"] = True
+    shown["review"]["autoRevalidateOnApprove"] = True
+    shown["review"]["nearEntryAlertFraction"] = "0.5"
+    back = Policy.model_validate(snake(shown))
+    assert back.expiry.until_idea_expiry and back.review.auto_revalidate_on_approve
+    assert back.review.near_entry_alert_fraction == Decimal("0.5")
+    assert back.expiry.by_symbol == {"XAUUSD": 30} and back.expiry.by_timeframe == p.expiry.by_timeframe
+    assert back.notifications.channels == p.notifications.channels and back.management == p.management
