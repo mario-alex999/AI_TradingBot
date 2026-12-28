@@ -36,6 +36,7 @@ class Risk09:
 
 def settings(**over: Any) -> SimpleNamespace:
     base = dict(execution_mode="demo", execution_allowed_logins="1001", execution_limit_max_hours=24,
+                execution_market_entry_fraction=0.25,
                 execution_max_wait_minutes=10, execution_max_orders_per_day=5,
                 execution_quote_max_age_seconds=30, execution_max_spread_fraction=0.3, execution_unknown_review_minutes=5,
                 execution_budget_seconds=15)

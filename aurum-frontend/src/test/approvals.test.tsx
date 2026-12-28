@@ -130,7 +130,7 @@ describe('Module 07 approvals', () => {
     await screen.findByText('Buy EURUSD');
     fireEvent.click(screen.getByRole('button', { name: /Approve…/ }));
     await waitFor(() => expect(approveButton()).toBeDisabled());
-    expect(screen.getByTestId('limit-order-note')).toHaveTextContent(/BUY LIMIT order at .*never a market order/);
+    expect(screen.getByTestId('limit-order-note')).toHaveTextContent(/BUY LIMIT order at .*better than the entry \(25% of the stop distance.*buys at market/);
     fireEvent.click(screen.getByRole('checkbox', { name: /I have reviewed the evidence/ }));
     expect(approveButton()).toBeDisabled(); // warning not acknowledged yet
     expect(approveButton()).toHaveAttribute('title', 'Acknowledge every risk warning');

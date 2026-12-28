@@ -2,7 +2,10 @@
 
 Module 09 is the only part of AURUM that places, modifies or closes an order at the broker. It takes the trades a person
 approved in Module 07, checks every one again, and places it on an allowed **DEMO** MT5 account as a **limit order at the
-approved entry**, with the approved stop-loss and take-profit attached. It never enters with a market order. Live
+approved entry**, with the approved stop-loss and take-profit attached. The one exception: when the price is already
+*better* than the entry (below it for a buy, above it for a sell) by at least one spread and by at most
+`EXECUTION_MARKET_ENTRY_FRACTION` (25%) of the entry-to-stop distance, the trade enters **at market** at that better
+price, with the same approved volume. Live
 (real-money) trading is disabled in code: an account that does not report itself as DEMO is refused before any order.
 
 It ships **switched off** (`EXECUTION_MODE=off`). Nothing is sent until the owner turns it on.
@@ -90,8 +93,12 @@ All of these run on every pass; any failure is recorded on the request with its 
   feed is stale: wait).
 * **Price** - the stop-loss and take-profit have not already been passed (otherwise rejected), and the price is on the
   side of the entry where a limit order can rest: a BUY LIMIT below the ask, a SELL LIMIT above the bid, at least the
-  broker's stops level away. If the price is already through the entry, the request **waits for the price to come
-  back**; Module 09 never falls back to a market order. This wait is not limited by `EXECUTION_MAX_WAIT_MINUTES`: it ends
+  broker's stops level away. If the price is already through the entry, Module 09 enters **at market** when the price is
+  better than the entry by at least one spread and by at most `EXECUTION_MARKET_ENTRY_FRACTION` of the entry-to-stop
+  distance (and the stop-loss and take-profit are still clear of it); otherwise the request **waits for the price to come
+  back**. A market entry keeps the approved volume, so the money at risk can only be smaller than approved (the stop is
+  closer). It carries a slippage cap at the approved entry, but brokers on market execution (Exness) ignore it, so the
+  one-spread margin is the protection; a fill worse than the entry raises a high-priority alert. This wait is not limited by `EXECUTION_MAX_WAIT_MINUTES`: it ends
   when the price returns, the trade idea expires, or Module 06 no longer validates the assessment (in practice Module 06
   assessments expire about 15 minutes after approval, so a trade whose price ran through the entry before it was placed
   is usually rejected rather than placed late).
@@ -187,6 +194,7 @@ the person's name; it publishes `execution.kill_switch.activated` / `reset` and 
 | `METAAPI_EXTRA_ACCOUNT_IDS` | blank | More MetaApi accounts, comma-separated (e.g. a second administrator's own demo account). See "Several accounts". |
 | `METAAPI_EXTRA_ACCOUNT_TOKENS` | blank | Secret. `accountId=token,...` for an extra account under another MetaApi login; used for both its mirror and its orders. Others use `METAAPI_TOKEN` / `EXECUTION_METAAPI_TOKEN`. |
 | `EXECUTION_LIMIT_MAX_HOURS` | `24` | A limit order never rests longer than this, even when the trade idea is valid for longer. |
+| `EXECUTION_MARKET_ENTRY_FRACTION` | `0.25` | When the price is already better than the entry by at least one spread and by at most this share of the entry-to-stop distance, enter at market instead of waiting. `0` = limit orders only. |
 | `EXECUTION_MAX_WAIT_MINUTES` | `10` | A request held before placing (stale quote, kill switch, daily cap, broker down) expires after this long. Waiting for the price to come back to the entry is not limited by it. |
 | `EXECUTION_MAX_ORDERS_PER_DAY` | `5` | Orders placed per UTC day. |
 | `EXECUTION_QUOTE_MAX_AGE_SECONDS` | `30` | Older quotes mean wait. |
@@ -312,7 +320,7 @@ python -m aurum.cli execution account     # live demo account (login masked)
 
 ## Limitations
 
-* New trades are limit orders only (by design); no stop orders, no trailing stop, and a resting order's price cannot be
+* New trades are limit orders, or market orders only for a slightly better price (see Checks); no stop orders, no trailing stop, and a resting order's price cannot be
   changed (cancel it and approve a new trade).
 * A resting order is not re-checked by Module 06 after it is placed; exposure from other trades approved meanwhile is
   assessed by Module 06 for those trades.
@@ -327,7 +335,7 @@ python -m aurum.cli execution account     # live demo account (login masked)
 ## Tests
 
 `tests/execution/test_module09_execution.py` (engine, state machine, checks, limit orders: placing at the entry, waiting
-when the price is through it without ever sending a market order, expiry, kill switch, take-profit first, cancel by a
+when the price is through it, a market entry only when the price is slightly better (one spread to 25% of the stop),  expiry, kill switch, take-profit first, cancel by a
 person, partial fills, refused and unanswered cancels, orders expired or vanished at the broker; duplicates, concurrency,
 unknown outcomes, management, reconciliation), `tests/execution/test_metaapi_broker.py` (MetaApi adapter against a mocked
 REST API, including the limit-order, cancel and order-history calls, the client id shape and the `details` of a

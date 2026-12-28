@@ -7,11 +7,12 @@ One pass (:meth:`ExecutionService.run_once`, the Module 08 worker step ``executi
 2. For every request not yet sent, run all checks (below). A request that fails a check that cannot change is REJECTED;
    one that may pass later (stale quote, daily cap, kill switch, broker unreachable) WAITS, and EXPIRES after
    EXECUTION_MAX_WAIT_MINUTES. One whose price is already through the entry (a limit order there cannot be placed)
-   waits for the price to come back for as long as the trade idea and Module 06 allow. In dry-run mode a request that
+   enters at market when the price is better than the entry by one spread to EXECUTION_MARKET_ENTRY_FRACTION of the
+   stop distance, and otherwise waits for the price to come back for as long as the trade idea and Module 06 allow. In dry-run mode a request that
    passes is recorded as DRY_RUN_READY and nothing is sent or reported.
 3. In demo mode, a request that passes is claimed (SUBMITTING, version-checked, committed under Module 09's lock),
    Module 06 marks its assessment consumed, and exactly one broker call places a LIMIT order at the approved entry with
-   the stop-loss and take-profit attached (never a market order). The broker's answer decides the state (PLACED when
+   the stop-loss and take-profit attached (at market only when the price is already slightly better than the entry). The broker's answer decides the state (PLACED when
    the order rests); a timeout leaves it UNKNOWN.
 4. Requests in flight (UNKNOWN, or SUBMITTING left by a crash) are reconciled against the account by client id. One that
    cannot be found goes to MANUAL_REVIEW and a person is alerted. Nothing is ever sent twice.
@@ -562,7 +563,7 @@ class ExecutionService:
         row.broker_symbol, row.volume, row.market_price = plan.get("broker_symbol"), ins.volume, plan.get("price")
         if plan.get("order_expires_at") is not None:
             row.order_expires_at = plan["order_expires_at"]
-        if ins.open_price is not None:
+        if ins.open_price is not None or ins.action in ("BUY", "SELL"):
             row.order_type = ins.action
         if plan.get("account_login"):
             row.account_login = plan["account_login"]
@@ -714,7 +715,7 @@ class ExecutionService:
             raise _Reject(f"{broker_symbol} does not allow a {direction} now (trade mode {spec.trade_mode}).")
         if spec.order_types and "LIMIT" not in spec.order_types:
             checks["symbol"] = {"ok": False, "detail": f"{broker_symbol} does not accept limit orders"}
-            raise _Reject(f"{broker_symbol} does not accept limit orders, and Module 09 never enters with a market order.")
+            raise _Reject(f"{broker_symbol} does not accept limit orders; new trades are limit orders at the approved entry.")
         checks["symbol"] = {"ok": True, "detail": f"{symbol} -> {broker_symbol}, trade mode {spec.trade_mode}"}
         # the trade idea: a limit order is only placed (and only kept) while the idea behind it is still valid
         idea_stop = self._idea_problem(a)
@@ -743,20 +744,36 @@ class ExecutionService:
             checks["price"] = {"ok": False, "detail": f"price {price} beyond take-profit {tp}"}
             raise _Reject(f"The price ({price}) has already passed the take-profit ({tp}).")
         # limit order at the approved entry: a BUY LIMIT rests below the ask, a SELL LIMIT above the bid, at least the
-        # broker's stop level away. When the price is already through the entry the order cannot rest there, and Module 09
-        # never falls back to a market order: it waits for the price to come back.
+        # broker's stop level away. When the price is already BETTER than the entry (below it for a buy, above it for a
+        # sell) by at least one spread and by at most EXECUTION_MARKET_ENTRY_FRACTION of the entry-to-stop distance, the
+        # trade enters at market at that better price. Otherwise, when the order cannot rest there, Module 09 waits.
         limit_price = round_price(entry, spec.digits)
         min_dist = spec.point * spec.stops_level
-        room = sign * (price - limit_price)            # > 0: the price still has to come to the entry
-        if room < max(min_dist, spec.point):
-            checks["price"] = {"ok": False, "detail": f"price {price} is through the entry {limit_price} "
-                                                      f"(a {direction} LIMIT needs the price {'above' if sign > 0 else 'below'} "
-                                                      f"{limit_price + sign * min_dist})"}
-            raise _WaitForPrice(f"The price ({price}) is already through the approved entry ({limit_price}), so a "
-                                f"{direction} LIMIT cannot rest there. Waiting for the price to move back; no market order "
-                                f"is ever sent.")
-        checks["price"] = {"ok": True, "detail": f"{direction} LIMIT at {limit_price}; price {price} is {room} away"}
         stop_dist = abs(entry - sl)
+        room = sign * (price - limit_price)            # > 0: the price still has to come to the entry
+        market = False
+        if room < max(min_dist, spec.point):
+            better = -room                             # > 0: the price is better than the entry by this much
+            frac = Decimal(str(getattr(self.settings, "execution_market_entry_fraction", 0) or 0))
+            cap = frac * stop_dist
+            gap = max(q.ask - q.bid, spec.point)
+            allowed = not spec.order_types or "MARKET" in spec.order_types
+            clear = sign * (price - sl) >= max(min_dist, spec.point) and (tp is None or sign * (tp - price) >= max(min_dist, spec.point))
+            if frac > 0 and allowed and clear and gap <= better <= cap:
+                market = True
+                checks["price"] = {"ok": True, "detail": f"{direction} at market: price {price} is {better} better than the "
+                                                         f"entry {limit_price} (allowed {gap} to {cap:.{spec.digits}f})"}
+            else:
+                why = ("" if frac <= 0 else
+                       f" (a market entry needs the price {gap} to {cap:.{spec.digits}f} better than the entry; it is "
+                       f"{better} {'better' if better > 0 else 'away'})")
+                checks["price"] = {"ok": False, "detail": f"price {price} is through the entry {limit_price} "
+                                                          f"(a {direction} LIMIT needs the price {'above' if sign > 0 else 'below'} "
+                                                          f"{limit_price + sign * min_dist}){why}"}
+                raise _WaitForPrice(f"The price ({price}) is already through the approved entry ({limit_price}), so a "
+                                    f"{direction} LIMIT cannot rest there{why}. Waiting for the price to move back.")
+        else:
+            checks["price"] = {"ok": True, "detail": f"{direction} LIMIT at {limit_price}; price {price} is {room} away"}
         spread = q.ask - q.bid
         spread_limit = stop_dist * Decimal(str(getattr(self.settings, "execution_max_spread_fraction", 0.3)))
         if spread > spread_limit:
@@ -779,7 +796,7 @@ class ExecutionService:
         checks["volume"] = {"ok": True, "detail": f"approved {approved}, sending {vol} (step {spec.volume_step})"}
         # margin (estimate at the entry: contract size x price / leverage, in the symbol's quote currency)
         if spec.contract_size and account.leverage:
-            need = vol * spec.contract_size * limit_price / Decimal(account.leverage)
+            need = vol * spec.contract_size * (price if market else limit_price) / Decimal(account.leverage)
             if need > account.free_margin:
                 checks["margin"] = {"ok": False, "detail": f"estimated {need:.2f} > free {account.free_margin}"}
                 raise _Reject(f"Not enough free margin (needs about {need:.2f}, free {account.free_margin}).")
@@ -794,12 +811,21 @@ class ExecutionService:
         # the broker also expires the order at the same time when the symbol allows a specified expiry (a backstop if
         # AURUM stops running); otherwise it is good-till-cancelled and AURUM cancels it
         broker_expiry = order_expires if (not spec.expiration_modes or "SPECIFIED" in spec.expiration_modes) else None
-        ins = TradeInstruction(action=f"{direction}_LIMIT", symbol=broker_symbol, client_id=client_id_for(rid),
-                               comment=COMMENT, magic=MAGIC, volume=vol, stop_loss=round_price(sl, spec.digits),
-                               take_profit=round_price(tp, spec.digits) if tp is not None else None,
-                               open_price=limit_price, expires_at=broker_expiry)
+        if market:
+            # slippage cap so the fill is no worse than the approved entry where the broker honours it (not under
+            # SYMBOL_TRADE_EXECUTION_MARKET, which Exness uses: there the one-spread gap is the protection)
+            slip = int((sign * (limit_price - price)) / spec.point) if spec.point else None
+            ins = TradeInstruction(action=direction, symbol=broker_symbol, client_id=client_id_for(rid), comment=COMMENT,
+                                   magic=MAGIC, volume=vol, stop_loss=round_price(sl, spec.digits),
+                                   take_profit=round_price(tp, spec.digits) if tp is not None else None,
+                                   slippage_points=slip)
+        else:
+            ins = TradeInstruction(action=f"{direction}_LIMIT", symbol=broker_symbol, client_id=client_id_for(rid),
+                                   comment=COMMENT, magic=MAGIC, volume=vol, stop_loss=round_price(sl, spec.digits),
+                                   take_profit=round_price(tp, spec.digits) if tp is not None else None,
+                                   open_price=limit_price, expires_at=broker_expiry)
         return {"instruction": ins, "broker_symbol": broker_symbol, "price": price, "account_login": account.login,
-                "assessment_id": str(p["risk_assessment_id"]), "order_expires_at": order_expires}
+                "assessment_id": str(p["risk_assessment_id"]), "order_expires_at": None if market else order_expires}
 
     def _idea_problem(self, approval: dict[str, Any]) -> str | None:
         """Why the trade idea no longer supports a (resting) limit order, or None."""
@@ -970,6 +996,13 @@ class ExecutionService:
                             position_open=True)
                 target = ST.PARTIALLY_FILLED if pos.volume < (row.volume or pos.volume) else ST.FILLED
                 reason = f"Broker confirmed: {result.code}; position {pos.position_id} open."
+                sign = 1 if str(action or "").startswith("BUY") else -1
+                if action in ("BUY", "SELL") and row.requested_price is not None and pos.open_price is not None and \
+                        sign * (pos.open_price - row.requested_price) > 0:
+                    self._alert(row, f"slip:{rid}", f"Market entry filled worse than the approved entry ({row.symbol})",
+                                f"{action} {row.symbol} filled at {pos.open_price}, worse than the approved entry "
+                                f"{row.requested_price}: the price moved between the check and the fill. The stop-loss and "
+                                f"take-profit are unchanged.", "high")
             elif target == ST.PLACED:
                 reason = (f"Limit order placed: {row.order_type} {row.volume} {row.broker_symbol} at {row.requested_price}, "
                           f"stop-loss {row.stop_loss}, take-profit {row.take_profit}. It fills only if the price reaches the "
@@ -1541,7 +1574,8 @@ class ExecutionService:
                     "kill_switch_active": any(p.scope == "global" for p in active),
                     "active": [self._prot_view(p) for p in active], "recent": [self._prot_view(p) for p in recent],
                     "policy": {"entry_orders": "every new trade is a LIMIT order at the approved entry, with the stop-loss "
-                                               "and take-profit attached; never a market order",
+                                               "and take-profit attached; at market only when the price is already better "
+                                               "by one spread to EXECUTION_MARKET_ENTRY_FRACTION of the stop distance",
                                "new_orders": "held while a global, account or symbol kill switch applies",
                                "pending_orders": "cancelled when a kill switch covers them, the trade idea expires, the "
                                                  "take-profit is reached first, a person cancels them, or the mode leaves demo",

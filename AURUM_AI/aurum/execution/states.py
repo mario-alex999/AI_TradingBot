@@ -20,7 +20,8 @@ it can never go back to a state from which it could be sent again.
     MANUAL_REVIEW --> settled by a person (execution:resolve) after checking the account: FILLED / PARTIALLY_FILLED /
                       MODIFIED / CLOSED / CANCELLED / FAILED
 
-New trades are always sent as LIMIT orders at the approved entry, never as market orders. ACCEPTED is kept only for
+New trades are sent as LIMIT orders at the approved entry, or at market when the price is already slightly better
+(EXECUTION_MARKET_ENTRY_FRACTION). ACCEPTED is kept only for
 requests recorded before limit orders existed.
 """
 from __future__ import annotations

@@ -132,7 +132,7 @@ class Settings(BaseSettings):
     auth_lockout_minutes: int = Field(15, ge=1)
 
     # Module 09 - trade execution (DEMO accounts only). Places an order only for a trade a person approved in Module 07,
-    # after Module 06 validates it again. Every new trade is a LIMIT order at the approved entry (never a market order);
+    # after Module 06 validates it again. Every new trade is a LIMIT order at the approved entry (at market only when the price is already slightly better);
     # it fills only if the price reaches the entry and is cancelled when the trade idea expires. Off by default. "dry_run" runs every check and records the order it would send
     # without sending it; "demo" sends it to an allow-listed MT5 DEMO account through MetaApi (METAAPI_ACCOUNT_ID). The
     # MetaApi account must use the trading (master) password; with the investor password the broker refuses every order.
@@ -140,6 +140,9 @@ class Settings(BaseSettings):
     execution_allowed_logins: str = ""                       # comma-separated MT5 logins; empty = no account may trade
     execution_metaapi_token: SecretStr | None = None         # blank = METAAPI_TOKEN (it needs trading permission)
     execution_limit_max_hours: int = Field(24, ge=1, le=168)        # a limit order never rests longer, even if the idea does
+    # The price is already BETTER than the approved entry (below it for a buy, above it for a sell) by at least one spread
+    # and by at most this share of the entry-to-stop distance: enter at market instead of waiting. 0 = limit orders only.
+    execution_market_entry_fraction: float = Field(0.25, ge=0, le=0.5)
     execution_max_wait_minutes: int = Field(10, ge=1, le=240)       # held for another reason this long -> request expires
     execution_max_orders_per_day: int = Field(5, ge=1, le=100)      # UTC day; further requests wait, then expire
     execution_quote_max_age_seconds: int = Field(30, ge=2, le=600)  # older broker quote = market closed / feed stale: wait
