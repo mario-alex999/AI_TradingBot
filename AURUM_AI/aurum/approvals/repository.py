@@ -155,17 +155,25 @@ class ApprovalRepository:
                            message=message, approval_id=approval_id, management_request_id=management_request_id,
                            position_id=position_id, recipient_user_id=recipient_user_id, created_at=at))
         s.flush()
-        telegram_added = False                   # Telegram goes to one configured chat: one message, not one per person
+        # Telegram: a person who linked their own chat gets their own message there; everyone else shares the one
+        # configured chat (TELEGRAM_CHAT_ID), which gets a single message, not one per person.
+        linked: set[str] = set()
+        if channels.get("telegram") and recipients:
+            from aurum.auth.db_models import TelegramLink
+            linked = set(s.execute(select(TelegramLink.user_id).where(TelegramLink.user_id.in_(list(recipients)))).scalars())
+        telegram_added = False
         for uid in dict.fromkeys(recipients):
             s.add(NotificationDelivery(notification_id=nid, user_id=uid, channel="in_app", status="delivered", attempts=1,
                                        sent_at=at, created_at=at))
             for ch in ("email", "telegram"):
-                if ch == "telegram" and telegram_added:
+                if not channels.get(ch):
                     continue
-                telegram_added = telegram_added or (ch == "telegram" and bool(channels.get(ch)))
-                if channels.get(ch):
-                    s.add(NotificationDelivery(notification_id=nid, user_id=uid, channel=ch, status="pending", attempts=0,
-                                               next_attempt_at=at, created_at=at))
+                if ch == "telegram" and uid not in linked:
+                    if telegram_added:
+                        continue
+                    telegram_added = True
+                s.add(NotificationDelivery(notification_id=nid, user_id=uid, channel=ch, status="pending", attempts=0,
+                                           next_attempt_at=at, created_at=at))
         s.flush()
         return nid
 

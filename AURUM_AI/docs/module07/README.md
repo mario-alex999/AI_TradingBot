@@ -22,8 +22,9 @@ approval, re-checked at handoff, becomes an execution request for Module 09.
   `trade.approved_for_execution` is published through the transactional outbox.
 - **Trade management.** A person requests a change to an open position: move the stop or take-profit, breakeven,
   trailing stop, partial close, close, or emergency exit. A person approves it, and it goes to Module 09 the same way.
-- **Notifications.** In-app notifications are always on. Email and Telegram are sent when configured and are
-  informational only.
+- **Notifications.** In-app notifications are always on. Email and the shared Telegram chat are sent when configured
+  and are informational only. A person who links their own Telegram chat gets their account's trades there with
+  Approve / Reject buttons, decided by Module 07 with every dashboard check ([TELEGRAM.md](TELEGRAM.md)).
 - **Audit.** The audit log is hash-chained and append-only. Decisions, versions, snapshots and results are also
   append-only.
 
@@ -37,6 +38,7 @@ approval, re-checked at handoff, becomes an execution request for Module 09.
 | [APPROVAL_STATE_MACHINE.md](APPROVAL_STATE_MACHINE.md) | States, transitions, guarantees, the 14 approval checks |
 | [TRADE_MANAGEMENT_GUIDE.md](TRADE_MANAGEMENT_GUIDE.md) | Position actions, validation, emergency exit |
 | [SECURITY_GUIDE.md](SECURITY_GUIDE.md) | Authentication, roles, CSRF, tokens, safety rules |
+| [TELEGRAM.md](TELEGRAM.md) | Linking your own Telegram chat; Approve / Reject buttons; set-up and API |
 | [TESTING_GUIDE.md](TESTING_GUIDE.md) | Test suites and how to run them |
 | [DOCKER_SETUP.md](DOCKER_SETUP.md) | Worker and API containers, n8n |
 | [ENVIRONMENT_VARIABLES.md](ENVIRONMENT_VARIABLES.md) | Every Module 07 setting |

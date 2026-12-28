@@ -16,6 +16,7 @@ import { SessionConfigForm } from '@/components/settings/SessionConfigForm';
 import { useSettingsStore, type DateFormat, type NumberLocale } from '@/stores/settingsStore';
 import { canServer, useAuthStore } from '@/stores/authStore';
 import { UsersPanel } from '@/components/settings/UsersPanel';
+import { TelegramPanel } from '@/components/settings/TelegramPanel';
 import { useSignOut } from '@/hooks/useSession';
 import { toast } from '@/stores/toastStore';
 import { DISPLAY_TIMEZONES } from '@/config/sessions';
@@ -177,14 +178,18 @@ function Notifications() {
   const { mutedCategories, update } = useSettingsStore();
   const toggle = (c: NotificationCategory) =>
     update({ mutedCategories: mutedCategories.includes(c) ? mutedCategories.filter((x) => x !== c) : [...mutedCategories, c] });
+  const server = useAuthStore((s) => s.user)?.mode === 'server';
   return (
-    <SettingRow title="Alert categories" description="Choose which alerts raise in-app toasts. All alerts remain visible in the Notifications Centre.">
-      <div className="flex flex-col gap-3">
-        {(Object.keys(CATEGORY_LABEL) as NotificationCategory[]).map((c) => (
-          <Switch key={c} label={CATEGORY_LABEL[c]} checked={!mutedCategories.includes(c)} onChange={() => toggle(c)} />
-        ))}
-      </div>
-    </SettingRow>
+    <>
+      <SettingRow title="Alert categories" description="Choose which alerts raise in-app toasts. All alerts remain visible in the Notifications Centre.">
+        <div className="flex flex-col gap-3">
+          {(Object.keys(CATEGORY_LABEL) as NotificationCategory[]).map((c) => (
+            <Switch key={c} label={CATEGORY_LABEL[c]} checked={!mutedCategories.includes(c)} onChange={() => toggle(c)} />
+          ))}
+        </div>
+      </SettingRow>
+      {server && <TelegramPanel />}
+    </>
   );
 }
 
