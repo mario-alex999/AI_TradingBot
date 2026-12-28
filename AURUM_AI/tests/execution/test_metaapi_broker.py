@@ -150,11 +150,13 @@ def test_a_validation_error_keeps_the_parameters_metaapi_names():
 
 
 def test_client_id_has_metaapis_shape_and_fits_with_the_comment():
+    from aurum.execution.db_models import ExecutionRequest
     from aurum.execution.service import COMMENT, client_id_for
     cid = client_id_for("4a62b3ac-930b-465d-8aff-99d8bbae02af")
-    assert cid == "AU_4A62B3AC930B465D_1"
+    assert cid == "AU_4A62B3AC930B465_1"
     assert len(cid.split("_")) == 3 and all(part.isalnum() for part in cid.split("_"))
     assert len(cid) + len(COMMENT) <= 26
+    assert len(cid) <= ExecutionRequest.__table__.c.client_id.type.length      # the column it is stored in
 
 
 @pytest.mark.parametrize("response", [httpx.Response(500, json={}), httpx.Response(504, text="gateway timeout")])
