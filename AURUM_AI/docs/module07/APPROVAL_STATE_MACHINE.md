@@ -95,6 +95,12 @@ filled. Module 07 does not leave such a request open to be approved:
   step), `close_dead_requests` checks each open request. It moves the request to `INVALIDATED` with the reason (which
   level, the price, its side and time), cancels its Module 06 assessment, and sends a high-priority
   "Closed: … reached its stop-loss before approval" notification. `expire_due` reports the count as `price_closed`.
+  It also tells Module 05 the setup has played out (`module05.feedback`, decision `PLAYED_OUT`, once per idea however
+  many accounts' requests close). The worker's next feedback step moves the Module 05 candidate to `expired`
+  (`DecisionService.retire`), so later scans stop reporting the finished setup as a live idea and a new setup in the
+  same zone can be found. Before this, the candidate stayed active until its own expiry: on 2026-12-28 a XAUUSD sell
+  closed at its take-profit at 08:58 UTC and Module 05 kept reporting it as a `SELL_SETUP` for hours, while no new
+  request could open because a request opens only once per idea version.
 - **At approval**, the same check runs with the freshest price (live from the broker when MetaApi is configured). A
   dead request is closed the same way and the call answers `409 PRICE_PASSED_LEVEL` with the reason in `details`.
 

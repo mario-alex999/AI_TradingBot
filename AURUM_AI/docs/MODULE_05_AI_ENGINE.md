@@ -72,7 +72,7 @@ trades, and labels are labels, not fills.
 | Config | `config/ai_engine.yaml` |
 | API | `/analysis/signals`, `/decision/*`, `/backtests/*` and `/ai/*` are thin layers over one `DecisionService` |
 | CLI | `decide` for the workflow, `ai` for analysis. Both call the same service |
-| Status | Stored: new, under_review, approved, rejected, expired. `reviewStatus` maps them to GENERATED, PENDING_REVIEW, APPROVED_FOR_FURTHER_PROCESSING, REJECTED, EXPIRED, INVALIDATED |
+| Status | Stored: new, under_review, approved, rejected, expired (also when Module 07 reports the setup played out: the price reached its stop-loss or take-profit before approval, `DecisionService.retire`; an expired candidate is never revived by a later scan of the same zone). `reviewStatus` maps them to GENERATED, PENDING_REVIEW, APPROVED_FOR_FURTHER_PROCESSING, REJECTED, EXPIRED, INVALIDATED |
 | Tables | Nine tables, not twenty: see [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) |
 | AI provider | Claude by default, with OpenAI and local servers off until chosen. The rule-based explanation always works and never counts as a review |
 | Retries | Default 0, because a timed-out call may already have been billed |

@@ -175,6 +175,50 @@ def test_the_real_macro_refresh_stops_starting_parts_after_its_time_budget(h, mo
     assert out["remaining"] == ["ecb", "boe"] and out["status"] == "partial" and "boj: 403" in out["detail"]
 
 
+def _mi_with_banks(fail: set[str]):
+    from types import SimpleNamespace
+
+    class MI:
+        cfg = SimpleNamespace(banks={"banks": {"fed": {"currency": "USD"}, "boj": {"currency": "JPY"},
+                                               "rbnz": {"currency": "NZD"}, "ecb": {"currency": "EUR"}},
+                                     "official_series": [{"id": "US_CPI_SA", "currency": "USD"}]})
+
+        def symbols(self):
+            return ["EURUSD", "XAUUSD"]
+
+        def symbol_currencies(self, symbol):
+            return {"EURUSD": ["EUR", "USD"], "XAUUSD": ["USD"]}[symbol]
+
+        def refresh_macro(self, only=None):
+            p = only[0]
+            return {"rates": {p: {"status": "failed", "error": "HTTP 503"} if p in fail else {"status": "ok", "inserted": 0}}}
+    return MI()
+
+
+def test_failures_of_banks_no_traded_instrument_uses_are_not_alerted(h):
+    # 28 Dec: only BoJ and RBNZ were due, BIS answered 503 for both, and the whole macro refresh was reported as failed
+    src = ModuleSources(h.engine, h.svc.settings)
+    src._mi = _mi_with_banks({"boj", "rbnz"})
+    assert src.macro_unused_parts() == {"boj", "rbnz"}
+    c = h.svc.config().information_updates
+    out = src.refresh("macro", c, ["boj", "rbnz"])
+    assert out["status"] == "ok" and out["parts_failed"] == [] and out["parts_failed_unused"] == ["boj", "rbnz"]
+    assert out["remaining"] == [] and "not alerted" in out["detail"] and "boj: HTTP 503" in out["detail"]
+    out = src.refresh("macro", c, ["fed", "boj"])
+    assert out["status"] == "ok" and out["parts_done"] == ["fed"]
+
+
+def test_a_used_bank_failing_is_still_alerted(h):
+    src = ModuleSources(h.engine, h.svc.settings)
+    src._mi = _mi_with_banks({"ecb", "boj"})
+    c = h.svc.config().information_updates
+    out = src.refresh("macro", c, ["ecb", "boj"])
+    assert out["status"] == "failed" and out["parts_failed"] == ["ecb"] and out["parts_failed_unused"] == ["boj"]
+    loud = c.model_copy(update={"macro_alert_unused_failures": True})        # the switch brings the old behaviour back
+    out = src.refresh("macro", loud, ["boj"])
+    assert out["status"] == "failed" and out["parts_failed"] == ["boj"] and out["parts_failed_unused"] == []
+
+
 # ---- refresh, verification and recording ---------------------------------------------------------------------------------
 def test_outcomes_come_from_the_stored_timestamps(w):
     w.src.results["news"] = {"status": "ok", "changed": 0, "detail": "Nothing new."}

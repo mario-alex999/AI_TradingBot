@@ -146,6 +146,8 @@ class Worker:
                 note = f"Module 07 {p['decision'].lower()} by {p.get('by')} (approval {p.get('approval_id')})."
                 if p.get("reason_code"):
                     note += f" Reason: {p['reason_code']}."
+                if p.get("note"):
+                    note = str(p["note"])[:500]
                 result = self.feedback(ref, p["decision"], f"module07:{p.get('by')}", note)
             with repo.write() as s:
                 e = s.execute(select(OutboxEvent).where(OutboxEvent.event_id == event_id)).scalar_one()

@@ -170,6 +170,22 @@ class ModuleSources:
     def macro_parts(self) -> list[str]:
         return self.mi.macro_parts()
 
+    def macro_unused_parts(self) -> set[str]:
+        """Macro parts (banks or indicator series) whose currency drives none of the traded instruments - the
+        currencies Module 04 links to an enabled instrument in ``impact.currencies``. Their failures are recorded but
+        never alerted. Empty when that cannot be worked out, so nothing is hidden by mistake."""
+        try:
+            used = {str(c) for sym in self.mi.symbols() for c in self.mi.symbol_currencies(sym)}
+            b = self.mi.cfg.banks
+            ccy = {str(k): v.get("currency") for k, v in (b.get("banks") or {}).items()}
+            ccy.update({str(m["id"]): m.get("currency")
+                        for m in [*(b.get("official_series") or []), *(b.get("fred_series") or [])]})
+        except Exception:  # noqa: BLE001 - unknown: alert as before
+            return set()
+        if not used:
+            return set()
+        return {p for p, c in ccy.items() if c and str(c) not in used}
+
     def refresh(self, task: str, c: InformationUpdatesCfg, parts: list[str] | None = None) -> dict[str, Any]:
         if task == "calendar":
             out = self.mi.refresh_calendar()
@@ -192,23 +208,31 @@ class ModuleSources:
             if not self.settings.official_data_enabled:
                 return {"status": "disabled", "changed": 0, "detail": "Official data is switched off."}
             todo = list(parts if parts is not None else self.macro_parts())
+            unused = set() if c.macro_alert_unused_failures else self.macro_unused_parts()
             t0, done, failed, errors, changed = time.perf_counter(), [], [], [], 0
+            ignored, ignored_errors = [], []
             for part in todo:
                 if (done or failed) and time.perf_counter() - t0 >= c.macro_budget_seconds:
                     break                                    # the rest follows on the next run
                 out = self.mi.refresh_macro(only=[part])
                 r = (out.get("rates") or {}).get(part) or (out.get("series") or {}).get(part) or {}
-                if r.get("status") == "failed":
+                if r.get("status") == "failed" and part in unused:
+                    ignored.append(part)             # no traded instrument uses it: recorded, not alerted
+                    ignored_errors.append(f"{part}: {str(r.get('error') or '')[:120]}")
+                elif r.get("status") == "failed":
                     failed.append(part)
                     errors.append(f"{part}: {str(r.get('error') or '')[:120]}")
                 else:
                     done.append(part)
                     changed += int(r.get("inserted", 0) or 0)
-            remaining = [p for p in todo if p not in done and p not in failed]
+            remaining = [p for p in todo if p not in done and p not in failed and p not in ignored]
             st = "failed" if failed and not done else "partial" if failed else "ok"
-            return {"status": st, "changed": changed, "parts_done": done, "parts_failed": failed, "remaining": remaining,
+            return {"status": st, "changed": changed, "parts_done": done, "parts_failed": failed,
+                    "parts_failed_unused": ignored, "remaining": remaining,
                     "detail": f"{len(done)} of {len(todo)} part(s) refreshed, {changed} new value(s)"
                               + (f"; failed: {'; '.join(errors)}" if failed else "")
+                              + (f"; failed but used by no traded instrument (not alerted): {'; '.join(ignored_errors)}"
+                                 if ignored else "")
                               + (f"; {len(remaining)} left for the next run" if remaining else "") + "."}
         fam = task.removeprefix("cot_")
         svc = self.cot
@@ -464,6 +488,8 @@ class InformationUpdates:
                                 details={"run_id": run_id, "outcome": outcome, "run_status": run_status or None,
                                          "changed": int(result.get("changed") or 0), "latest_data_at": ts.get("latest_data_at"),
                                          "parts_done": [str(p)[:32] for p in (result.get("parts_done") or [])][:50],
+                                         "parts_failed_unused": [str(p)[:32] for p in
+                                                                 (result.get("parts_failed_unused") or [])][:50],
                                          "detail": detail})
         notified, note_error = 0, None
         if newly and c.notify_dashboard:
