@@ -170,7 +170,8 @@ def test_install_uses_the_reserved_registration_and_the_approval_guard_stays(h):
     assert "subscription to trade.approved_for_execution already present" in again["steps"]
     h.approval_status["ap-handed"] = "EXECUTION_PENDING"
     h.approval_status["ap-rejected"] = "REJECTED"
-    for aid in ("ap-handed", "ap-rejected", "ap-unknown"):
+    h.approval_status["ap-taken"] = "EXECUTION_SUBMITTED"           # Module 09 was faster than this delivery
+    for aid in ("ap-handed", "ap-rejected", "ap-unknown", "ap-taken"):
         env = Envelope(event_id=str(uuid.uuid4()), event_type="trade.approved_for_execution", event_version="1.0",
                        occurred_at=h.clock(), source_module=M07, correlation_id=f"c-{aid}", idempotency_key=f"t:{uuid.uuid4().hex}",
                        environment=h.svc.env, payload={"approval_id": aid}, published_at=h.clock())
@@ -179,6 +180,11 @@ def test_install_uses_the_reserved_registration_and_the_approval_guard_stays(h):
     h.svc.deliver_due()
     runs = h.svc.list_executions(workflow_id=th.WORKFLOW_ID)["items"]
     assert [r["approval_id"] for r in runs] == ["ap-handed"]             # Module 07 must show the approval
+    from aurum.orchestration.db_models import OrchDeadLetter, OrchEvent
+    with h.svc.repo.read() as s:
+        dead = {e.correlation_id for d in s.execute(select(OrchDeadLetter)).scalars()
+                for e in s.execute(select(OrchEvent).where(OrchEvent.event_id == d.event_id)).scalars()}
+    assert "c-ap-taken" not in dead and "c-ap-rejected" in dead         # already taken by Module 09: closed, not dead
     # A person cannot start it without an approval either.
     from aurum.orchestration.common import OrchError
     with pytest.raises(OrchError) as e:

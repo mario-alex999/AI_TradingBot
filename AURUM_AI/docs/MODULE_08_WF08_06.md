@@ -78,7 +78,10 @@ trade.approved_for_execution (Module 07)
   sends one idempotent order, reconciles uncertain outcomes and reports results to Module 07
   ([MODULE_09_EXECUTION.md](MODULE_09_EXECUTION.md)). WF08-06 never calls it.
 * Following the outcome after the hand-off (`execution.completed`, `execution.failed`, positions) belongs to WF08-07 ([MODULE_08_WF08_07.md](MODULE_08_WF08_07.md)).
-  The approval guard refuses WF08-06 for approvals that are already executed or failed.
+  The approval guard refuses WF08-06 for approvals that are already executed or failed. When the refusal is because
+  Module 09 already took the approval (Module 07 shows `EXECUTION_SUBMITTED`, `EXECUTED` or `EXECUTION_FAILED`), the
+  `trade.approved_for_execution` delivery is closed as done without a run instead of being dead-lettered: Module 09
+  often picks the approval up from Module 07's queue before the event is delivered.
 * Module 07's retry of a deferred hand-off (`handoff_due`) runs in the Module 07 worker, which the hosted demo does not
   run.
 
@@ -109,7 +112,8 @@ not have `execution:read` or `execution:report`.
 recorded once as waiting and Module 07's request is untouched; with a stand-in Module 09 the acknowledgement and the
 outcome are followed; a hand-off whose idea version, risk assessment or request contents no longer hold is recorded as
 not valid and left untouched; an approval without an execution request, an unknown approval, dry run and the off
-switch; installation on the reserved registration with the approval guard still refusing unapproved triggers; the HTTP
+switch; installation on the reserved registration with the approval guard still refusing unapproved triggers (and a
+delivery for an approval Module 09 already took closed, not dead-lettered); the HTTP
 routes, who may record, no order endpoint, and the n8n token refused on Module 09's queue; the module calls no broker
 and creates no request; and the wiring on an empty database.
 

@@ -32,6 +32,9 @@ from aurum.orchestration import SCHEMA_VERSION, SOURCE_MODULE
 from aurum.orchestration.catalogue import (CATALOGUE, Envelope, EventError, catalogue_view, find_sensitive, matches,
                                            normalise_module, validate_envelope)
 from aurum.orchestration.common import SYSTEM, Actor, OrchError, pick
+
+# Module 07 statuses an approval reaches only after Module 09 has taken it: a hand-off event that arrives later is done.
+HANDED_ON_STATUSES = ("EXECUTION_SUBMITTED", "EXECUTED", "EXECUTION_FAILED")
 from aurum.orchestration.db_models import (OrchDeadLetter, OrchDelivery, OrchDeliveryAttempt, OrchEvent, OrchInbox,
                                            OrchSourceCursor, OrchSubscription)
 from aurum.orchestration.repository import jsonable, utc
@@ -288,6 +291,11 @@ class EventMixin:
                 view, _ = self.trigger(SYSTEM, body, internal=True)
                 return "delivered", None, None, None, view["execution_id"], None
             except OrchError as exc:
+                if exc.code == "APPROVAL_NOT_APPROVED" and \
+                        (exc.details or {}).get("approval_status") in HANDED_ON_STATUSES:
+                    # Module 09 took the approval from Module 07's queue before this delivery ran: there is nothing
+                    # left to hand off, so the delivery is closed without a trigger instead of being dead-lettered.
+                    return "delivered", None, None, None, None, None
                 kind = TRANSIENT if exc.code in TRANSIENT_TRIGGER_CODES else PERMANENT
                 return kind, exc.code[:32], exc.message, None, None, None
         url = sub.webhook_url or ""
