@@ -32,7 +32,8 @@ lock is released separately (Risk > Locks).
 
 1. WF08-03 screens the idea. If Module 06 blocks it only on overridable rules, its stored result says
    `module_07.override_possible: true`, and WF08-04 hands it to Module 07 like a passed idea
-   (`risk.assessment.blocked` is now one of WF08-04's trigger events).
+   (`risk.assessment.blocked` is now one of WF08-04's trigger events; an existing install gets that subscription when
+   the API starts, `OrchestrationService._extend_subscriptions`).
 2. Module 07 opens the request with its own Module 06 check. It is `BLOCK`; the notification (dashboard, Telegram)
    says the blocks are limits that can be reviewed and overridden in AURUM.
 3. On the request page the red banner lists every block and whether it can be overridden. **Review and override…**

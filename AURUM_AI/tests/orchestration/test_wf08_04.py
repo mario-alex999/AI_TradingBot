@@ -280,3 +280,16 @@ def test_a_limit_only_block_goes_to_a_person_to_review_while_overrides_are_allow
     assert "cannot be overridden" in notifier.status(fixed)["reasons"][0]
     approvals.policy_obj = lambda: SimpleNamespace(review=SimpleNamespace(allow_risk_override=False))
     assert notifier.pending()["items"] == []
+
+
+def test_an_older_install_gets_the_new_trigger_event_on_start(h):
+    from aurum.orchestration.db_models import OrchSubscription
+    h.n8n.workflows["n8nWF0804"] = {"id": "n8nWF0804", "active": True, "webhook_paths": [an.WEBHOOK_PATH]}
+    install(h.svc, ALICE, "n8nWF0804")
+    with session_scope(h.engine) as s:
+        s.query(OrchSubscription).filter(OrchSubscription.event_pattern == "risk.assessment.blocked").delete()
+    with h.svc.repo.write() as s:
+        h.svc._extend_subscriptions(s, NOW)
+        h.svc._extend_subscriptions(s, NOW)               # once only
+    subs = [x["event_pattern"] for x in h.svc.list_subscriptions()["items"] if x["workflow_id"] == an.WORKFLOW_ID]
+    assert sorted(subs) == sorted(an.TRIGGER_EVENTS)

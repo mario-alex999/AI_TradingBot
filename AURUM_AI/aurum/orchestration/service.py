@@ -145,6 +145,26 @@ class OrchestrationService(RegistryMixin, ExecutionMixin, EventMixin, OpsMixin):
                     self.repo.audit(s, actor="system", actor_kind="system", action="workflow.placeholder_registered",
                                     entity_type="workflow", entity_id=wid, at=now)
             self._sync_credentials(s, now)
+            self._extend_subscriptions(s, now)
+
+    def _extend_subscriptions(self, s: Any, now: datetime) -> None:
+        """An installed WF08-04 (it has at least one subscription) gets any trigger event added since it was installed,
+        so a deployment picks up the new event without re-running setup-wf08-04. A workflow never installed is not
+        subscribed here."""
+        from aurum.orchestration.approval_notifications import TRIGGER_EVENTS, WORKFLOW_ID
+        from aurum.orchestration.db_models import OrchSubscription
+        have = {x.event_pattern for x in s.execute(select(OrchSubscription).where(
+            OrchSubscription.workflow_id == WORKFLOW_ID, OrchSubscription.target_kind == "workflow")).scalars()}
+        if not have:
+            return
+        for event in TRIGGER_EVENTS:
+            if event not in have:
+                sid = str(uuid.uuid4())
+                s.add(OrchSubscription(subscription_id=sid, name=f"WF08-04 on {event}", event_pattern=event,
+                                       target_kind="workflow", workflow_id=WORKFLOW_ID, environment=self.env, active=True,
+                                       max_attempts=6, created_by="system", created_at=now))
+                self.repo.audit(s, actor="system", actor_kind="system", action="subscription.created",
+                                entity_type="subscription", entity_id=sid, at=now, details={"event_pattern": event})
 
     def _config_path(self) -> Any:
         from pathlib import Path
