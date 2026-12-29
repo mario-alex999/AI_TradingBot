@@ -125,7 +125,7 @@ Pages never call Axios directly, so switching from demo data to the real API nee
 | `/` | Dashboard | Welcome, account summary (`--` until the backend responds), quote cards, session panel with timezone selector, data health, intelligence summary, recent alerts |
 | `/market` | Market Overview | Search, asset-class and status filters, sortable table; row → instrument detail |
 | `/market/:symbol` | Instrument detail | Quote header, chart, contract specification |
-| `/charts` | Charts & Analysis | Lightweight Charts candlesticks + volume, D1/H4/H1/M15/M5, SMA/EMA/Bollinger/VWAP overlays, RSI/MACD/ATR panes, fullscreen, reset, PNG export, backend-only structure overlays, and limit order setups (entry, stop-loss, take-profit of trades awaiting approval, approved, waiting at the broker or filled; signed in only; "Limit orders" checkbox) |
+| `/charts` | Charts & Analysis | Lightweight Charts candlesticks + volume, D1/H4/H1/M15/M5, SMA/EMA/Bollinger/VWAP overlays, RSI/MACD/ATR panes, fullscreen, reset, PNG export, backend-only structure overlays, limit order setups (entry, stop-loss, take-profit of trades awaiting approval, approved, waiting at the broker or filled; signed in only; "Limit orders" checkbox), and TradingView-style drawing tools (Draw button, see [Chart drawing tools](#chart-drawing-tools)) |
 | `/structure` | Market Structure | Per-timeframe bias summary and event matrix; clearly marked illustrative layout |
 | `/institutional` | Institutional Intelligence | Commercial / large-spec / non-reportable panels, percentile, OI, **Informed money analysis**; report vs publication dates |
 | `/cot` | COT Analysis | Overview, breakdown, 5 charts, 12M/2Y/3Y/4Y/custom range, interpretation panel (never generated from demo or missing data) |
@@ -237,11 +237,11 @@ Connection states: `connected | disconnected | collecting | warning | failed | u
 npm run lint && npm run test && npm run build
 ```
 
-There are 7 suites with 49 tests (`src/test`), run in jsdom. Lightweight Charts is replaced by a recording stub, and HTTP goes through a fake Axios adapter that is offline by default. Coverage includes:
+There are 35 suites with 215 tests (`src/test`), run in jsdom. Lightweight Charts is replaced by a recording stub, and HTTP goes through a fake Axios adapter that is offline by default. Coverage includes:
 
 - **Navigation:** login redirect, the validated login form, sidebar navigation with the active state, sidebar collapse, the mobile drawer, and role-hidden navigation plus the route guard.
 - **Dashboard and states:** "--" for account figures, demo labelling, the analysis-pending state, sessions, the loading skeleton, the disconnected backend, and live data tagged as backend data.
-- **Charts:** rendering from candle data, timeframe and instrument switching, indicators drawn only when enabled, overlays disabled until the backend supplies them, and limit order setups drawn as entry/SL/TP price lines (`tradeSetups.test.tsx`).
+- **Charts:** rendering from candle data, timeframe and instrument switching, indicators drawn only when enabled, overlays disabled until the backend supplies them, limit order setups drawn as entry/SL/TP price lines (`tradeSetups.test.tsx`), and drawing tools: bar-time mapping between and beyond candles, Fibonacci, channel and risk-reward maths, hit testing, per-instrument storage with undo, and drawing a horizontal line, a trend line (drag and two clicks) and a text note on the chart (`drawings.test.tsx`).
 - **Data Centre:** actions disabled in demo mode, disabled when the endpoint is missing, permission-gated, and a confirmed collection POST; log pagination and filters.
 - **Services:** error normalisation, demo/live switching, no fabricated account or signal data, no silent fallback, and tolerant `/health` parsing.
 - **Telegram:** Settings > Notifications makes a one-time bot link naming your account, shows a linked chat and unlinks it (`telegram.test.tsx`).
@@ -249,6 +249,32 @@ There are 7 suites with 49 tests (`src/test`), run in jsdom. Lightweight Charts 
 - **Utilities:** indicator maths, DST-correct London and New York sessions, overlaps, FX market hours, formatting, position sizing and COT derivations.
 
 ---
+
+## Chart drawing tools
+
+The **Draw** button on the chart toolbar (Charts & Analysis and the instrument page) opens a second toolbar, like
+TradingView's drawing panel:
+
+| Group | Tools |
+| --- | --- |
+| Lines | Trend line (Alt+T), ray, extended line, horizontal line (Alt+H) with a price-scale label, horizontal ray (Alt+J), vertical line (Alt+V) with a time label, parallel channel (Alt+C), arrow |
+| Shapes | Rectangle (Alt+R), ellipse, brush (Alt+B), text note (Alt+N) |
+| Measure | Fibonacci retracement (Alt+F; 0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618), price range (Alt+M; change, %, bars), long/short position (Alt+P; target, stop and R:R) |
+
+- **Drawing:** pick a tool, then press and drag, or click the two points. A channel takes its centre line first,
+  then a click for the width. A position starts 1:1; drag its stop or target corner to change it. A text note opens a
+  box: type, then Enter. Esc cancels.
+- **Editing:** with the cursor, click a drawing to select it, drag it to move it or drag a round handle to reshape it,
+  double-click a note to edit its text. Delete removes the selected drawing, Ctrl+Z undoes, Clear all asks first.
+- **Style:** the colour swatches, width (1-4 px) and dashed toggle set new drawings and change the selected one.
+- **Options:** magnet (snap to the nearest candle's open, high, low or close), keep drawing (stay on the tool),
+  lock (no selecting or moving) and hide.
+- **Storage:** drawings are kept in this browser (`localStorage` key `aurum.drawings`) per instrument, so they show on
+  every timeframe of that instrument. They are not sent to the backend, another browser or the other admin, and no
+  analysis, risk or trading step reads them. Points are stored as bar time and price, so they stay on the right candles
+  when new bars arrive. The PNG export includes them.
+- Code: `src/components/charts/DrawToolbar.tsx`, `src/components/charts/drawings/` (geometry, canvas primitive,
+  pointer handling) and `src/stores/drawingStore.ts`.
 
 ## Awaiting backend development
 
@@ -265,4 +291,4 @@ There are 7 suites with 49 tests (`src/test`), run in jsdom. Lightweight Charts 
 | Agent control and configuration | `/agents/*` write endpoints |
 | Real authentication (login, password management, sessions) | Backend auth issuing httpOnly cookies |
 | Server-side notification read state | `PATCH /notifications/{id}` |
-| Chart drawing tools | Annotation persistence API |
+| Chart drawings shared between browsers or logins (they are kept in each browser today) | Annotation storage API |
