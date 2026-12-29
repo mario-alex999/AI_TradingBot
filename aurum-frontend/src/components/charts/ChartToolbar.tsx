@@ -7,6 +7,7 @@ import { Popover } from '@/components/common/Popover';
 import { Switch } from '@/components/common/Switch';
 import { TIMEFRAMES } from '@/config/instruments';
 import { useChartStore, type IndicatorId } from '@/stores/chartStore';
+import { useDrawingStore } from '@/stores/drawingStore';
 import type { Instrument, Timeframe } from '@/types/market';
 import { INDICATOR_META } from './indicatorSeries';
 
@@ -28,6 +29,9 @@ interface Props {
 export function ChartToolbar(p: Props) {
   const { indicators, toggleIndicator, setIndicatorPeriod, showVolume, setShowVolume } = useChartStore();
   const enabledCount = Object.values(indicators).filter((i) => i.enabled).length;
+  const drawOpen = useDrawingStore((s) => s.toolbarOpen);
+  const setDrawOpen = useDrawingStore((s) => s.setToolbarOpen);
+  const drawCount = useDrawingStore((s) => s.byInstrument[p.instrument]?.length ?? 0);
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2" role="toolbar" aria-label="Chart toolbar">
       <Select
@@ -78,11 +82,14 @@ export function ChartToolbar(p: Props) {
       <Button
         size="sm"
         variant="ghost"
-        disabled
-        disabledReason="Drawing tools require backend persistence of annotations (planned)"
+        aria-pressed={drawOpen}
+        aria-controls="draw-toolbar"
+        title="Drawing tools: lines, shapes, Fibonacci, measure, position, text"
+        className={drawOpen ? 'bg-base-raised text-ink' : undefined}
         icon={<PenTool className="h-3.5 w-3.5" aria-hidden />}
+        onClick={() => setDrawOpen(!drawOpen)}
       >
-        Draw
+        Draw{drawCount ? ` (${drawCount})` : ''}
       </Button>
       <Popover
         trigger={(t) => (

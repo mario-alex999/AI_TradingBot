@@ -17,6 +17,8 @@ import { toast } from '@/stores/toastStore';
 import type { Timeframe } from '@/types/market';
 import { CandlestickChart, type CandlestickChartHandle } from './CandlestickChart';
 import { ChartToolbar } from './ChartToolbar';
+import { DrawToolbar } from './DrawToolbar';
+import { useDrawingStore } from '@/stores/drawingStore';
 import { IndicatorPane } from './IndicatorPane';
 import { priceOverlays, separatePanes } from './indicatorSeries';
 
@@ -51,6 +53,7 @@ export function ChartWorkspace({ instrument, timeframe, onInstrument, onTimefram
   const overlaysQ = useOverlays(instrument, timeframe);
   const { indicators, overlays: overlayToggles, showVolume, showSetups, setShowSetups } = useChartStore();
   const { setups } = useTradeSetups(instrument);
+  const drawOpen = useDrawingStore((s) => s.toolbarOpen);
 
   const data = useMemo(() => candles.data?.data ?? [], [candles.data]);
   const lines = useMemo(() => priceOverlays(data, indicators), [data, indicators]);
@@ -101,6 +104,11 @@ export function ChartWorkspace({ instrument, timeframe, onInstrument, onTimefram
           isFullscreen={isFullscreen}
           extra={toolbarExtra}
         />
+        {drawOpen && (
+          <div id="draw-toolbar">
+            <DrawToolbar instrument={instrument} />
+          </div>
+        )}
         <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-2xs text-neutral">
           <span className="num">
             {instrument} · {timeframe} · {data.length} bars · UTC
@@ -143,6 +151,7 @@ export function ChartWorkspace({ instrument, timeframe, onInstrument, onTimefram
               setups={showSetups ? setups : []}
               showVolume={showVolume}
               watermark={isDemo ? 'Demo data' : undefined}
+              drawingKey={instrument}
               className={cn('relative w-full', area)}
             />
             {panes.map((p) => (

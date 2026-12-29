@@ -10,6 +10,8 @@ function series() {
     attachPrimitive: vi.fn(),
     detachPrimitive: vi.fn(),
     priceToCoordinate: vi.fn(() => 0),
+    // Linear price scale for drawing tests: y = 0 is 1.2, each pixel is 0.0001 lower.
+    coordinateToPrice: vi.fn((y: number) => 1.2 - y * 0.0001),
     priceScale: () => ({ applyOptions: vi.fn() }),
   };
 }
@@ -24,10 +26,16 @@ export function createChart() {
     setVisibleLogicalRange: vi.fn(),
     subscribeVisibleLogicalRangeChange: vi.fn(),
     unsubscribeVisibleLogicalRangeChange: vi.fn(),
+    // 10 px per bar from x = 0; an 800 x 30 px time axis.
+    logicalToCoordinate: vi.fn((l: number) => l * 10),
+    width: vi.fn(() => 800),
+    height: vi.fn(() => 30),
   };
-  return {
+  const chart = {
     addCandlestickSeries: () => {
       const s = series();
+      // Primitives (drawings, boxes) get the chart and series, as the real library does.
+      s.attachPrimitive = vi.fn((p: { attached?: (a: unknown) => void }) => p.attached?.({ chart, series: s, requestUpdate: () => undefined }));
       s.setData = vi.fn((d: unknown[]) => {
         record.candleData = d;
       });
@@ -50,6 +58,7 @@ export function createChart() {
     takeScreenshot: vi.fn(() => document.createElement('canvas')),
     remove: vi.fn(),
   };
+  return chart;
 }
 
 export const ColorType = { Solid: 'solid' };
