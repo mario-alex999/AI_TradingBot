@@ -21,6 +21,7 @@ import {
   reject,
   requestModification,
   revalidateRisk,
+  overrideRisk,
   startReview,
   syncIdeas,
   type ApprovalFilters,
@@ -114,6 +115,10 @@ export function useApprovalActions(id: string) {
     modify: useMutation({ mutationFn: (b: ModifyBody) => requestModification(id, b), onSettled: done }),
     cancel: useMutation({ mutationFn: (reason: string) => cancelApproval(id, reason), onSettled: done }),
     revalidate: useMutation({ mutationFn: () => revalidateRisk(id), onSettled: done }),
+    overrideRisk: useMutation({
+      mutationFn: (b: { rules: string[]; requestVersion: number; comment?: string }) => overrideRisk(id, b),
+      onSettled: done,
+    }),
   };
 }
 

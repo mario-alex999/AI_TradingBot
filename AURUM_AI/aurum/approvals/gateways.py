@@ -29,7 +29,8 @@ class GatewayUnavailable(RuntimeError):
 
 # ---- Module 06 ------------------------------------------------------------------------------------------------------------
 class RiskGateway(Protocol):
-    def assess(self, proposal: dict[str, Any], actor: str, correlation_id: str, idempotency_key: str) -> dict[str, Any]: ...
+    def assess(self, proposal: dict[str, Any], actor: str, correlation_id: str, idempotency_key: str,
+               overrides: dict[str, Any] | None = None) -> dict[str, Any]: ...
     def validate(self, assessment_id: str) -> dict[str, Any]: ...
     def cancel(self, assessment_id: str, actor: str, reason: str, correlation_id: str | None) -> None: ...
     def release_screenings(self, idea_id: str, actor: str, reason: str, correlation_id: str | None) -> list[str]: ...
@@ -55,7 +56,10 @@ class InProcessRiskGateway:
         except Exception as exc:  # noqa: BLE001 - Module 06 failure: fail safe upstream
             raise GatewayUnavailable(f"Module 06 is unavailable: {type(exc).__name__}") from exc
 
-    def assess(self, proposal: dict[str, Any], actor: str, correlation_id: str, idempotency_key: str) -> dict[str, Any]:
+    def assess(self, proposal: dict[str, Any], actor: str, correlation_id: str, idempotency_key: str,
+               overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+        if overrides:
+            return self._call(lambda: self._svc().assess(proposal, actor, correlation_id, idempotency_key, overrides=overrides))
         return self._call(lambda: self._svc().assess(proposal, actor, correlation_id, idempotency_key))
 
     def validate(self, assessment_id: str) -> dict[str, Any]:

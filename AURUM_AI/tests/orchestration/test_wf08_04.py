@@ -127,7 +127,7 @@ def test_pending_is_only_ideas_module_06_passed_and_module_07_has_not_seen(world
     pre.passed(blocked, "BLOCK")
     pre.passed(review, "REVIEW")
     assert sorted(i["idea_id"] for i in notifier.pending()["items"]) == sorted([passed, review])
-    assert notifier.status(blocked)["reasons"] == ["Module 06 did not pass this idea (BLOCK)."]
+    assert notifier.status(blocked)["reasons"] == ["Module 06 did not pass this idea (BLOCK), and its block cannot be overridden."]
     assert "has not assessed" in notifier.status(unassessed)["reasons"][0]
     assert notifier.status("nope")["exists"] is False
 
@@ -210,7 +210,7 @@ def test_install_registers_the_workflow_and_shares_one_run_per_processing_run(h)
     assert sorted(s["event_pattern"] for s in out["subscriptions"]) == sorted(an.TRIGGER_EVENTS)
     again = install(h.svc, ALICE, "n8nWF0804")
     assert "registered" not in again["steps"] and len([s for s in h.svc.list_subscriptions()["items"]
-                                                        if s["workflow_id"] == an.WORKFLOW_ID]) == 2
+                                                        if s["workflow_id"] == an.WORKFLOW_ID]) == len(an.TRIGGER_EVENTS)
 
     def risk_event(etype, corr):
         payload = {"assessment_id": str(uuid.uuid4()), "decision": "PASS"} if etype.endswith("completed") else {"assessment_id": str(uuid.uuid4())}
@@ -267,3 +267,16 @@ def test_real_queries_on_an_empty_database(h):
     assert notifier.pending() == {"enabled": True, "items": [], "count": 0, "deferred": 0}
     uid = idea(h)
     assert notifier.notify(uid)["status"] == "skipped"           # Module 06 has not passed it: nobody is asked
+
+
+def test_a_limit_only_block_goes_to_a_person_to_review_while_overrides_are_allowed(world):
+    h, pre, approvals, notifier = world
+    blocked, fixed = idea(h, symbol="XAUUSD"), idea(h, symbol="GBPUSD")
+    pre.passed(blocked, "BLOCK")
+    pre.rows[blocked]["overridable"] = True          # Module 06 module_07.override_possible
+    pre.passed(fixed, "BLOCK")
+    assert [i["idea_id"] for i in notifier.pending()["items"]] == [blocked]
+    assert notifier.status(blocked)["ok"] is True
+    assert "cannot be overridden" in notifier.status(fixed)["reasons"][0]
+    approvals.policy_obj = lambda: SimpleNamespace(review=SimpleNamespace(allow_risk_override=False))
+    assert notifier.pending()["items"] == []

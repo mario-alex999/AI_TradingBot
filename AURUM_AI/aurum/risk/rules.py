@@ -3,7 +3,11 @@
 Every rule has an id, a name, a category, a default severity and a pure evaluation function over an AssessmentContext,
 so identical inputs and configuration always give identical results. Severities:
 
-* HARD_BLOCK - a failure blocks the trade. Nothing (a warning, Module 05 confidence, Module 07, n8n) can override it.
+* HARD_BLOCK - a failure blocks the trade. Nothing automatic (a warning, Module 05 confidence, n8n) can override it. Only
+  the limit rules in ``OVERRIDABLE`` can be overridden, and only by a signed-in person who reviewed the block in Module 07:
+  Module 07 then asks for a fresh assessment naming those rules, and their failures count as warnings (see
+  ``apply_overrides``). Data, trade-validity, broker, margin, duplicate, market-open, quote, loss-limit and lock rules
+  can never be overridden.
 * WARNING - a failure sends the trade to REVIEW: it is not fully risk-approved and Module 07 must show the warning.
 * INFORMATIONAL - recorded context only.
 
@@ -611,6 +615,23 @@ RULES: tuple[Rule, ...] = (
 )
 RULES_BY_ID = {r.rule_id: r for r in RULES}
 NOT_DISABLEABLE = {"R001", "R002", "R003", "R010", "R011", "R018", "R019", "R041", "R060"}
+# Limit blocks a person may override after reviewing them (rule id -> reason codes that may be overridden, None = any).
+# Loss limits (R030-R033, R035) are not here: reaching one locks the account (R060), and a lock is released separately.
+OVERRIDABLE: dict[str, frozenset[str] | None] = {
+    "R016": None,                                          # minimum reward-to-risk
+    "R017": None,                                          # requested risk per trade
+    "R018": frozenset({"MIN_VOLUME_EXCEEDS_BUDGET"}),      # broker minimum lot risks more than the budget
+    "R036": None,                                          # trades per day
+    "R040": None,                                          # open positions
+    "R041": frozenset({"TOTAL_OPEN_RISK"}),                # total open risk (never when it is unbounded)
+    "R042": None,                                          # risk per symbol
+    "R043": None,                                          # risk per asset class
+    "R044": None,                                          # correlated exposure
+    "R052": None,                                          # spread
+    "R053": None,                                          # high-impact news window
+    "R054": None,                                          # volatility regime
+    "R055": None,                                          # session / weekday restriction
+}
 LOCKING_RULES = {"R030": "daily_loss", "R031": "weekly_loss", "R032": "monthly_loss", "R033": "drawdown", "R035": "consecutive_losses"}
 
 
@@ -636,6 +657,27 @@ def evaluate(ctx: AssessmentContext) -> list[RuleResult]:
             # An override may only make a rule stricter, never downgrade a hard block.
             severity = HARD if HARD in (severity, override["severity"]) else WARNING
         out.append(RuleResult(rule.rule_id, rule.name, rule.category, severity, outcome, code, msg, ev, thresholds))
+    return out
+
+
+def overridable(r: RuleResult) -> bool:
+    """True when this result is a hard block a person may override."""
+    if r.outcome != "fail" or r.severity != HARD or r.rule_id not in OVERRIDABLE:
+        return False
+    codes = OVERRIDABLE[r.rule_id]
+    return codes is None or r.reason_code in codes
+
+
+def apply_overrides(results: list[RuleResult], rule_ids: set[str] | frozenset[str], by: str) -> list[RuleResult]:
+    """A person's override: each overridable hard failure of a named rule is recorded as a WARNING (so the decision becomes
+    REVIEW and the warning must still be acknowledged before approval). Anything not overridable stays as it is."""
+    out = []
+    for r in results:
+        if r.rule_id in rule_ids and overridable(r):
+            r = RuleResult(r.rule_id, r.name, r.category, WARNING, r.outcome, r.reason_code,
+                           f"Overridden by {by} after review: {r.message}",
+                           {**r.evidence, "overridden": True, "overridden_by": by, "original_severity": HARD}, r.thresholds)
+        out.append(r)
     return out
 
 

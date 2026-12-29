@@ -69,7 +69,8 @@ Response (abridged):
   "timestamp": "2026-11-04T12:00:00+00:00", "expiresAt": "2026-11-04T12:15:00+00:00",
   "correlationId": "…", "createdBy": "Test Officer", "state": "active", "replayed": false,
   "module07": { "eligibleForHumanReview": true, "fullyRiskApproved": true, "mustDisplayWarnings": false,
-                "hardBlock": false, "note": "Module 07 cannot override BLOCK or ERROR. Module 09 must revalidate before any order." },
+                "hardBlock": false, "overridableBlocks": [], "overridePossible": false,
+                "note": "Only a person in Module 07 can override the limit blocks listed in overridable_blocks; ERROR and every other block stand. Module 09 must revalidate before any order." },
   "disclaimer": "Estimated risk at the stop-loss. Gaps, slippage beyond the assumption, … Module 06 never places, modifies or closes orders."
 }
 ```

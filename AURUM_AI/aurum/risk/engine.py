@@ -8,6 +8,7 @@ Identical idempotency keys inside the validity window return the stored assessme
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import logging
 import uuid
@@ -27,7 +28,7 @@ from aurum.risk.money import HUNDRED, D, fnum, money
 from aurum.risk.portfolio import ExposureItem, Portfolio, correlation, currency_exposure
 from aurum.risk.providers import RiskData
 from aurum.risk.repository import RiskRepository, jsonable, stable_hash
-from aurum.risk.rules import LOCKING_RULES, RULES, correlated_items, decide, evaluate
+from aurum.risk.rules import LOCKING_RULES, RULES, apply_overrides, correlated_items, decide, evaluate, overridable
 
 log = logging.getLogger(__name__)
 DISCLAIMER = ("Estimated risk at the stop-loss. Gaps, slippage beyond the assumption, commissions, liquidity and execution "
@@ -256,7 +257,9 @@ class RiskEngine:
 
     # ---- assessment ----------------------------------------------------------------------------------------------------
     def assess(self, raw: dict[str, Any], *, actor: str, correlation_id: str | None = None,
-               idempotency_key: str | None = None) -> dict[str, Any]:
+               idempotency_key: str | None = None, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+        """``overrides`` ({"rules": [...], "by": "<person>"}) is never read from the proposal body: only Module 07 passes it,
+        for a person who reviewed the block. See rules.apply_overrides."""
         account = raw.get("account_login") or raw.get("accountLogin")
         if account not in (None, "") and getattr(self, "_pinned", None) is None and hasattr(self.data, "with_account"):
             # One assessment covers one MT5 account: balance, positions and loss history come from that account only.
@@ -266,7 +269,8 @@ class RiskEngine:
                 raise ProposalError("account_login must be an MT5 account number.") from exc
             pinned = copy.copy(self)
             pinned.data, pinned._pinned = self.data.with_account(login), login
-            return pinned.assess(raw, actor=actor, correlation_id=correlation_id, idempotency_key=idempotency_key)
+            return pinned.assess(raw, actor=actor, correlation_id=correlation_id, idempotency_key=idempotency_key,
+                                 overrides=overrides)
         self.repo.require_schema()
         now = self.clock()
         correlation_id = correlation_id or str(uuid.uuid4())
@@ -294,6 +298,13 @@ class RiskEngine:
         except CalcError as exc:
             spec, spec_error = None, exc
         market = self._market(cfg, p.symbol, now)
+        override_rules = frozenset(str(x).upper() for x in (overrides or {}).get("rules") or [])
+        override_by = str((overrides or {}).get("by") or "").strip()[:64]
+        if not override_by:
+            override_rules = frozenset()
+        if "R018" in override_rules and p.requested_volume is None and spec is not None:
+            # overriding "minimum lot risks more than the budget" means trading the broker minimum lot
+            p = dataclasses.replace(p, requested_volume=spec.volume_min)
         math, calc_error = self._math(cfg, p, spec, account, market, now)
         asset_class = symbols.get(p.symbol, "unknown")
         cot = ((market.intelligence or {}).get("integrations") or {}).get("module_02")
@@ -315,6 +326,8 @@ class RiskEngine:
             results = evaluate(ctx)
             if account.consecutive_losses and streak_fingerprint(account.streak_trade_ids) in acknowledged:
                 results = [self._acknowledge_streak(r) if r.rule_id == "R035" else r for r in results]
+            if override_rules:
+                results = apply_overrides(results, override_rules, override_by)
             decision = decide(results)
             assessment_id = str(uuid.uuid4())
             new_locks = self._auto_locks(s, ctx, results, now, correlation_id, assessment_id)
@@ -327,6 +340,9 @@ class RiskEngine:
                 decision = decide(results)
             expires = now + timedelta(minutes=cfg.assessment_ttl_minutes)
             view = self._view(ctx, results, decision, assessment_id, key, attempt, meta, correlation_id, expires, actor, ccy_rows)
+            if override_rules:
+                view["overrides"] = {"rules": sorted(override_rules), "by": override_by,
+                                     "applied": sorted(r.rule_id for r in results if (r.evidence or {}).get("overridden"))}
             snapshot = self._input_snapshot(ctx)
             reserved = math.estimated_loss if decision in (PASS, REVIEW) and math else None
             row = RiskAssessment(
@@ -429,7 +445,8 @@ class RiskEngine:
     @staticmethod
     def _rule_view(r: RuleResult) -> dict[str, Any]:
         return {"rule_id": r.rule_id, "name": r.name, "category": r.category, "severity": r.severity, "outcome": r.outcome,
-                "reason_code": r.reason_code, "message": r.message, "evidence": r.evidence, "thresholds": r.thresholds}
+                "reason_code": r.reason_code, "message": r.message, "evidence": r.evidence, "thresholds": r.thresholds,
+                "overridable": overridable(r), "overridden": bool((r.evidence or {}).get("overridden"))}
 
     @staticmethod
     def _math_view(m: TradeMath | None) -> dict[str, Any] | None:
@@ -536,7 +553,12 @@ class RiskEngine:
             "created_by": actor, "source": p.source,
             "module_07": {"eligible_for_human_review": decision in (PASS, REVIEW), "fully_risk_approved": decision == PASS,
                           "must_display_warnings": decision == REVIEW, "hard_block": decision == BLOCK,
-                          "note": "Module 07 cannot override BLOCK or ERROR. Module 09 must revalidate before any order."},
+                          "overridable_blocks": sorted({r.rule_id for r in results if overridable(r)}),
+                          "override_possible": decision == BLOCK and not any(
+                              r.outcome == "fail" and r.severity == HARD and not overridable(r) for r in results)
+                          and not any(r.outcome == "error" for r in results),
+                          "note": "Only a person in Module 07 can override the limit blocks listed in overridable_blocks; "
+                                  "ERROR and every other block stand. Module 09 must revalidate before any order."},
             "disclaimer": DISCLAIMER})
 
     def _input_snapshot(self, ctx: AssessmentContext) -> dict[str, Any]:

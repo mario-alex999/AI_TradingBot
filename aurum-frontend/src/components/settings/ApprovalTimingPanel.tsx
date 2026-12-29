@@ -20,18 +20,20 @@ export function ApprovalTimingPanel() {
   const [open, setOpen] = useState(false);
   const [revalidate, setRevalidate] = useState(false);
   const [remind, setRemind] = useState(false);
+  const [override, setOverride] = useState(true);
   useEffect(() => {
     if (!policy) return;
     setOpen(!!policy.expiry?.untilIdeaExpiry);
     setRevalidate(!!policy.review?.autoRevalidateOnApprove);
     setRemind(Number(policy.review?.nearEntryAlertFraction ?? 0) > 0);
+    setOverride(policy.review?.allowRiskOverride !== false);
   }, [view?.version]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = useMutation({
     mutationFn: () => {
       const next: Policy = {
         ...policy,
         expiry: { ...policy!.expiry, untilIdeaExpiry: open },
-        review: { ...policy!.review, autoRevalidateOnApprove: revalidate, nearEntryAlertFraction: remind ? '0.5' : '0' },
+        review: { ...policy!.review, autoRevalidateOnApprove: revalidate, nearEntryAlertFraction: remind ? '0.5' : '0', allowRiskOverride: override },
       };
       return updatePolicy(next, 'Approval timing changed in Settings.', view!.version);
     },
@@ -42,7 +44,7 @@ export function ApprovalTimingPanel() {
     onError: (e) => toast({ tone: 'error', title: 'Not saved', description: describeError(e).description }),
   });
   const changed = !!policy && (open !== !!policy.expiry?.untilIdeaExpiry || revalidate !== !!policy.review?.autoRevalidateOnApprove
-    || remind !== Number(policy.review?.nearEntryAlertFraction ?? 0) > 0);
+    || remind !== Number(policy.review?.nearEntryAlertFraction ?? 0) > 0 || override !== (policy.review?.allowRiskOverride !== false));
   return (
     <SettingRow
       title="Approval timing"
@@ -58,6 +60,8 @@ export function ApprovalTimingPanel() {
             description="Module 06 checks again at the moment you press Approve (dashboard or Telegram). If the size, risk or warnings changed, nothing is approved and you see the new values." />
           <Switch label="Remind me when price nears the entry" checked={remind} onChange={() => setRemind(!remind)}
             description="One reminder, with Approve and Reject buttons in Telegram, when price is within half the stop distance of the entry." />
+          <Switch label="Let me approve limit-blocked trades after review" checked={override} onChange={() => setOverride(!override)}
+            description="Ideas blocked only by limits (reward-to-risk, risk per trade, minimum lot, open positions or total risk, spread, news, session, volatility) still reach you. You tick each block to override it, then approve as usual. Data, broker, market-closed, loss-limit and lock blocks always stop the trade." />
           <div className="flex items-center gap-2">
             <Button size="sm" disabled={!changed} loading={save.isPending} onClick={() => save.mutate()}>Save</Button>
             <span className="text-xs text-neutral">Policy version {view?.version}</span>

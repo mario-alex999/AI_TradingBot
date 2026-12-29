@@ -71,7 +71,10 @@ The refusal is audited as `approve.refused`.
 6. The idea has no newer version.
 7. An evidence snapshot exists, policy-required sections are not missing, and `evidenceHash` equals the snapshot the
    person viewed.
-8. The Module 06 decision is not `BLOCK` or `ERROR`. These can never be approved, by anyone, under any policy.
+8. The Module 06 decision is not `BLOCK` or `ERROR`. `ERROR`, and a `BLOCK` with any rule outside Module 06
+   `OVERRIDABLE`, can never be approved. A `BLOCK` made only of limit rules can be overridden by a person first
+   (`POST /approvals/{id}/override-risk`, policy `review.allow_risk_override`): Module 06 reassesses with those rules as
+   warnings (`REVIEW`), which then pass this check and must be acknowledged (9). See [RISK_OVERRIDE.md](RISK_OVERRIDE.md).
 9. For a `REVIEW` decision, policy allows approving it and every warning's `ruleId` is in `acknowledgedWarnings`.
 10. The Module 06 assessment is still valid (`validate`) and younger than `review.risk_max_age_seconds`. The latest quote
     is younger than `review.market_data_max_age_seconds`. With `MARKET_DATA_BACKEND=metaapi`, when the stored quote is

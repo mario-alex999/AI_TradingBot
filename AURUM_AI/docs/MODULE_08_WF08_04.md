@@ -1,6 +1,7 @@
 # WF08-04 — Human Approval Notification
 
-When Module 06 passes a trade idea, WF08-04 asks a person to decide: Module 07 opens the approval request and notifies
+When Module 06 passes a trade idea, or blocks it only on limit rules a person may override after review
+([module07/RISK_OVERRIDE.md](module07/RISK_OVERRIDE.md)), WF08-04 asks a person to decide: Module 07 opens the approval request and notifies
 the reviewers. Built from *AURUM AI — Module 08: Complete n8n Automation Architecture* (section 3, WF08-04).
 
 > **A notification is not an approval.** WF08-04 approves, rejects, places and executes nothing, and has no MT5 access.
@@ -10,7 +11,7 @@ the reviewers. Built from *AURUM AI — Module 08: Complete n8n Automation Archi
 ## How it runs
 
 ```
-risk.assessment.completed / risk.assessment.requires_review (Module 06, for a WF08-03 assessment)
+risk.assessment.completed / .requires_review / .blocked (Module 06, for a WF08-03 assessment)
   └─▶ AURUM subscription ─▶ one execution per WF08-03 run ─▶ n8n webhook  aurum-wf08-04-approval-notification
         1  Check the webhook token, accept, callback "started"
         2  Load automation configuration ...... GET  /orchestration/approval-notifications/config
@@ -26,9 +27,9 @@ risk.assessment.completed / risk.assessment.requires_review (Module 06, for a WF
 
 | Document step | Where it happens |
 |---|---|
-| Webhook: Risk Approved | Module 06's `risk.assessment.completed` (PASS) and `risk.assessment.requires_review` (REVIEW) events start the run |
+| Webhook: Risk Approved | Module 06's `risk.assessment.completed` (PASS), `risk.assessment.requires_review` (REVIEW) and `risk.assessment.blocked` (BLOCK) events start the run |
 | Retrieve Trade Idea, Retrieve Risk Assessment | `status`: the Module 05 idea and the Module 06 assessment WF08-03 requested for it |
-| Check Still Valid | `status`: idea still open and unexpired, assessment passed and still active, Module 06 re-validates it, and Module 07 has no request for the idea yet |
+| Check Still Valid | `status`: idea still open and unexpired, assessment passed (or blocked only on overridable limits while Module 07's `review.allow_risk_override` is on) and still active, Module 06 re-validates it (apart from the BLOCK itself), and Module 07 has no request for the idea yet |
 | Prepare Notification | `notify`: Module 07 opens the approval request from the idea; the response carries the notification content |
 | Send Notification | `notify`: Module 07 delivers to its reviewers on its configured channels (dashboard always; email and Telegram when set up in Module 07) |
 | Record Notification Status | the execution output lists every idea with its approval id, review link and deliveries |
@@ -38,8 +39,12 @@ risk.assessment.completed / risk.assessment.requires_review (Module 06, for a WF
   evidence score, supporting reasons, conflicting evidence, Module 06's risk assessment, expiry time, and a link to the
   review page on the dashboard (`AURUM_DASHBOARD_URL` + `/approvals/<approval id>`). The link only opens the page;
   deciding requires signing in.
-* **Decisions are reported unchanged.** WF08-04 reports Module 06's decision (`PASS` or `REVIEW`) and Module 07's
-  request status as they are stored. It never changes either.
+* **Decisions are reported unchanged.** WF08-04 reports Module 06's decision (`PASS`, `REVIEW`, or a limit-only
+  `BLOCK`) and Module 07's request status as they are stored. It never changes either, and it never overrides a block:
+  only a signed-in person can, on the request page.
+* **Limit-only blocks.** A WF08-03 assessment whose stored result has `module_07.override_possible: true` (every hard
+  block is in Module 06 `OVERRIDABLE`, no error) is handed to Module 07 like a passed one while Module 07's
+  `review.allow_risk_override` is on. Any other block is skipped with "its block cannot be overridden".
 * **Notified once.** An idea that already has a Module 07 request is skipped, so repeated or overlapping runs cannot
   notify twice. Module 07's own intake check also refuses duplicates.
 * **One assessment per request.** Module 07 runs its own Module 06 check when it opens the request. Module 06 allows
@@ -86,7 +91,8 @@ Who is notified and on which channels is Module 07's configuration, not WF08-04'
 2. Set `AURUM_DASHBOARD_URL` on the API so notifications carry a review link.
 3. `python -m aurum.cli orchestration setup-wf08-04 --n8n-workflow-id <id from the n8n workflow URL>` (safe to re-run).
    It registers the workflow, links it, adds and validates version 1.0.0, activates it and subscribes it to
-   `risk.assessment.completed` and `risk.assessment.requires_review`.
+   `risk.assessment.completed`, `risk.assessment.requires_review` and `risk.assessment.blocked` (re-running it adds
+   the third subscription to an older install).
 4. Dry run once: trigger WF08-04 with input `{"dryRun": true}`.
 
 The Module 08 registration id is `wf08-04-approval-notification`, which this install creates. The id
@@ -96,10 +102,10 @@ The Module 08 registration id is `wf08-04-approval-notification`, which this ins
 ## Tests
 
 `tests/orchestration/test_wf08_04.py`, against the real Module 07 service: pending lists only ideas Module 06 passed
-that Module 07 has not been given; the still-valid check (expired idea, an assessment Module 06 no longer confirms, a cancelled assessment);
+(or blocked only on overridable limits, while overrides are allowed) that Module 07 has not been given; the still-valid check (expired idea, an assessment Module 06 no longer confirms, a cancelled assessment);
 notify opens exactly one request, releases WF08-03's assessment before Module 07's own one, and returns the complete
 notification; dry run, the off switch and a Module 07
-refusal; installation with both subscriptions and one execution per WF08-03 run; the HTTP routes and who may notify;
+refusal; installation with all three subscriptions and one execution per WF08-03 run; the HTTP routes and who may notify;
 and the queries on an empty database. `tests/approvals/test_integration_module06.py` checks the release against the
 real Module 06: with it the request is PASS/REVIEW, also without `supersedes` and at a later revalidation; a live
 assessment of the idea that is not a screening still makes R047 block the request.

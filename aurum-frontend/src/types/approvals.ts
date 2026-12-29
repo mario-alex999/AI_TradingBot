@@ -21,6 +21,19 @@ export interface RiskWarning {
   ruleId: string;
   name?: string | null;
   message: string;
+  /** a hard limit block a person overrode after review; it still has to be acknowledged to approve */
+  overridden?: boolean;
+  overriddenBy?: string | null;
+}
+
+/** A Module 06 hard block (or error) on the request, and whether a person may override it after review. */
+export interface RiskBlock {
+  ruleId: string;
+  name?: string | null;
+  reasonCode?: string | null;
+  message: string;
+  kind: 'block' | 'error';
+  overridable: boolean;
 }
 
 export interface ApprovalRequest {
@@ -47,6 +60,7 @@ export interface ApprovalRequest {
   riskAssessedAt: string | null;
   riskConfigVersion: number | null;
   riskWarnings: RiskWarning[];
+  riskOverridden?: string[];
   evidenceSnapshotId: string | null;
   evidenceHash: string | null;
   analysisVersion: string;
@@ -143,6 +157,9 @@ export interface Handoff {
 
 export interface ApprovalDetail {
   request: ApprovalRequest;
+  riskBlocks?: RiskBlock[];
+  /** every block is a limit block and overrides are switched on: the person can review and override them */
+  overridePossible?: boolean;
   idea: { ideaId: string; source: string; sourceRef: string | null; market: string; status: string; currentVersion: number; expiresAt: string };
   versions: {
     version: number;
@@ -287,6 +304,7 @@ export interface ApprovalPolicyView {
       closeWhenPricePassesLevels?: boolean;
       autoRevalidateOnApprove?: boolean;
       nearEntryAlertFraction?: string;
+      allowRiskOverride?: boolean;
       rejectionReasons: string[];
       requireCommentOnApprove: boolean;
       multiPerson: { enabled: boolean; requiredApprovals: number };

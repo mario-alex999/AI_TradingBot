@@ -5,7 +5,8 @@ container, so starting or stopping n8n never touches TimescaleDB.
 
 ## Safety boundaries
 - n8n is an orchestrator only. It calls the AURUM HTTP API. It has **no MT5 credentials, no broker access and no provider API keys**.
-- n8n cannot override a Module 06 risk decision. A `BLOCK` stays a block; there are no order or execution endpoints to call.
+- n8n cannot override a Module 06 risk decision. A `BLOCK` stays a block; only a signed-in person can override a
+  limit-only block in the dashboard. There are no order or execution endpoints to call.
 - The UI is bound to `127.0.0.1:5678` (this machine only). Workflows cannot read container environment variables
   (`N8N_BLOCK_ENV_ACCESS_IN_NODE=true`).
 - If a workflow ever needs an admin endpoint, store the key in the n8n UI as a **Header Auth credential** named

@@ -15,7 +15,8 @@ approval, re-checked at handoff, becomes an execution request for Module 09.
   immutable versions.
 - **Evidence.** It builds an evidence snapshot covering the trade, technical, market, institutional, AI and risk
   sections, with a content hash. Missing data is shown as missing, never invented.
-- **Risk.** It gets a Module 06 assessment through `RiskGateway`. `BLOCK` and `ERROR` can never be approved by anyone.
+- **Risk.** It gets a Module 06 assessment through `RiskGateway`. `ERROR`, and a `BLOCK` with any non-limit rule, can never be approved. A `BLOCK` made only of limit rules can be
+  overridden by a person after review, which turns those rules into warnings to acknowledge ([RISK_OVERRIDE.md](RISK_OVERRIDE.md)).
 - **Review.** It runs the state machine with optimistic locking, expiry and optional multi-person approval. Approval
   runs **14 server-side checks**, including confirmation of the exact parameters and the evidence hash.
 - **Handoff.** Final validation runs first: a fresh Module 06 check, market data age and the account. Then

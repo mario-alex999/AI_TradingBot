@@ -44,11 +44,14 @@ class RiskService:
         self.engine = RiskEngine(self.data, self.repo, self.clock)
 
     # ---- assessments ---------------------------------------------------------------------------------------------------
-    def assess(self, body: dict[str, Any], actor: str, correlation_id: str | None, idempotency_key: str | None) -> dict[str, Any]:
+    def assess(self, body: dict[str, Any], actor: str, correlation_id: str | None, idempotency_key: str | None,
+               overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+        """``overrides`` is passed only by Module 07 for a person's reviewed override; the HTTP API never sets it."""
         from aurum.risk.engine import IdempotencyConflict
         from aurum.risk.repository import SchemaNotReady
         try:
-            return self.engine.assess(body, actor=actor, correlation_id=correlation_id, idempotency_key=idempotency_key)
+            return self.engine.assess(body, actor=actor, correlation_id=correlation_id, idempotency_key=idempotency_key,
+                                      overrides=overrides)
         except ProposalError as exc:
             raise RiskError(422, "INVALID_PROPOSAL", str(exc)) from exc
         except IdempotencyConflict as exc:

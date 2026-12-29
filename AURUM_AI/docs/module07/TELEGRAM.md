@@ -86,5 +86,8 @@ approve takes two presses and is recorded as a Telegram decision; a changed trad
 refused by Module 07; reject with a reason; presses from another Telegram user, another chat or another account's admin
 decide nothing; no buttons without the webhook secret; REVIEW warnings shown and acknowledged; unlink from Telegram and
 from the dashboard; webhook secret, sign-in, CSRF and service-token rules over HTTP; a tap 40 minutes late approves
-after a fresh Module 06 check (`auto_revalidate_on_approve`); the "Price near entry" reminder comes with buttons. Dashboard:
+after a fresh Module 06 check (`auto_revalidate_on_approve`); the "Price near entry" reminder comes with buttons. A
+request Module 06 blocked has no Approve button in Telegram; for a limit-only block the message says to open it in
+AURUM, review the risk and override it there ([RISK_OVERRIDE.md](RISK_OVERRIDE.md)); after that override Telegram shows
+the overridden rules as warnings and can approve. Dashboard:
 `aurum-frontend/src/test/telegram.test.tsx`.

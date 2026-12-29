@@ -18,6 +18,7 @@ POST /approvals/{id}/reject             reason required
 POST /approvals/{id}/request-modification
 POST /approvals/{id}/cancel             reason required
 POST /approvals/{id}/revalidate-risk    fresh Module 06 assessment and evidence
+POST /approvals/{id}/override-risk      a person overrides a limit-only Module 06 BLOCK after review (reassesses; approves nothing)
 GET  /approvals/ideas, /approvals/ideas/{id}, /approvals/ideas/{id}/evidence
 POST /approvals/ideas                   submit a trade idea (person or service with approvals:create)
 POST /approvals/sync                    pull Module 05 candidates now
@@ -294,6 +295,13 @@ def build_routers(state: AppState, svc: Callable[[], ApprovalService]) -> tuple[
     def revalidate(approval_id: str, response: Response, cid: str | None = Cid,
                    who: Principal = Depends(require(perm.REVALIDATE))) -> Any:
         return run(response, lambda: svc().revalidate_risk(approval_id, who), cid)
+
+    @a.post("/{approval_id}/override-risk")
+    def override_risk(approval_id: str, request: Request, response: Response, body: dict[str, Any] = Body(...),
+                      cid: str | None = Cid, who: Principal = Decide) -> Any:
+        clean = {"rules": [str(x) for x in body.get("rules") or []],
+                 "request_version": body.get("requestVersion", body.get("request_version")), "comment": body.get("comment")}
+        return limited(request, who) or run(response, lambda: svc().override_risk(approval_id, who, clean), cid)
 
     # ---- trade management ---------------------------------------------------------------------------------------------------
     MView = Depends(require(perm.VIEW))
