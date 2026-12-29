@@ -13,6 +13,8 @@ import type { Candle, ChartOverlay } from '@/types/market';
 import { formatNumber } from '@/utils/format';
 import { setupTitle, type TradeSetup } from '@/utils/tradeSetups';
 import { baseChartOptions, CHART_COLORS } from './chartTheme';
+import { useChartDrawings } from './drawings/useChartDrawings';
+import { cn } from '@/utils/cn';
 import type { LineSpec } from './indicatorSeries';
 
 export interface CandlestickChartHandle {
@@ -31,6 +33,8 @@ interface Props {
   showVolume?: boolean;
   watermark?: string;
   className?: string;
+  /** Instrument whose drawings to show and edit (Draw toolbar). Leave out for a chart without drawings. */
+  drawingKey?: string;
 }
 
 interface Legend {
@@ -41,10 +45,11 @@ interface Legend {
 }
 
 export const CandlestickChart = forwardRef<CandlestickChartHandle, Props>(function CandlestickChart(
-  { candles, digits, lines = [], overlays = [], setups = [], showVolume = true, watermark, className },
+  { candles, digits, lines = [], overlays = [], setups = [], showVolume = true, watermark, className, drawingKey },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const volumeRef = useRef<ISeriesApi<'Histogram'> | null>(null);
@@ -83,6 +88,8 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, Props>(functi
       priceLineRefs.current = [];
     };
   }, []);
+
+  const drawing = useChartDrawings({ instrument: drawingKey, wrapperRef, chartRef, seriesRef: candleRef, candles, digits });
 
   // Price data.
   useEffect(() => {
@@ -189,8 +196,25 @@ export const CandlestickChart = forwardRef<CandlestickChartHandle, Props>(functi
   const shown = legend ?? (last ? { o: last.open, h: last.high, l: last.low, c: last.close } : null);
 
   return (
-    <div className={className ?? 'relative h-[460px] w-full'} data-testid="candlestick-chart">
+    <div ref={wrapperRef} className={cn(className ?? 'relative h-[460px] w-full', drawing.cursorClass)} data-testid="candlestick-chart">
       <div ref={containerRef} className="absolute inset-0" />
+      {drawing.editor && (
+        <input
+          autoFocus
+          aria-label="Drawing text"
+          placeholder="Type a note, then Enter"
+          value={drawing.editor.value}
+          onChange={(e) => drawing.setEditor({ ...drawing.editor!, value: e.target.value })}
+          onBlur={(e) => drawing.commitEditor(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') drawing.commitEditor(e.currentTarget.value);
+            else if (e.key === 'Escape') drawing.commitEditor(drawing.editor!.value);
+            e.stopPropagation();
+          }}
+          className="absolute z-20 min-w-[160px] rounded border border-line-control bg-base-elevated px-1.5 py-0.5 font-semibold shadow-float outline-none"
+          style={{ left: drawing.editor.x, top: drawing.editor.y, fontSize: drawing.editor.size, color: drawing.editor.color }}
+        />
+      )}
       {shown && (
         <div className="num pointer-events-none absolute left-3 top-2 z-10 flex flex-wrap gap-x-3 text-2xs text-ink-muted">
           {(['o', 'h', 'l', 'c'] as const).map((k) => (
