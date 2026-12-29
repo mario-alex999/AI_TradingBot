@@ -109,6 +109,9 @@ class FakeMetaApi:
                                               "symbol": "XAUUSDm", "openPrice": 2700.0, "volume": 0.2, "currentVolume": 0.2,
                                               "stopLoss": 2720.0, "takeProfit": 2650.0, "time": iso(NOW - timedelta(hours=1)),
                                               "expirationType": "ORDER_TIME_GTC", "platform": "mt5"}])
+        if rest == "/positions":
+            return httpx.Response(200, json=[{"id": "555", "type": "POSITION_TYPE_BUY", "symbol": "XAUUSDm", "volume": 0.1,
+                                              "openPrice": 2600.0, "stopLoss": 2590.0, "takeProfit": 2650.0}])
         return httpx.Response(404, json={"message": "unknown"})
 
     def _candles(self, rest: str, request: httpx.Request) -> httpx.Response:
@@ -195,7 +198,7 @@ def test_only_get_requests_on_read_paths_and_token_only_in_header(tmp_path):
     fake = FakeMetaApi()
     with gateway(tmp_path, fake) as gw:
         gw.symbol_spec("XAUUSDm"), gw.tick("XAUUSDm"), gw.copy_rates("XAUUSDm", "H1", 0, 5)
-        gw.account_snapshot(), gw.deals(NOW - timedelta(days=5), NOW), gw.pending_orders()
+        gw.account_snapshot(), gw.deals(NOW - timedelta(days=5), NOW), gw.pending_orders(), gw.open_positions()
         with pytest.raises(ReadOnlyViolation):
             gw.api.read("/trade")
         with pytest.raises(ReadOnlyViolation):
@@ -269,6 +272,7 @@ def test_account_snapshot_deals_and_orders_in_mt5_field_names(tmp_path):
         assert deals[1]["position_id"] == 555 and deals[1]["sl"] == 2590.0
         orders = gw.pending_orders()
         assert orders[0]["type"] == 3 and orders[0]["ticket"] == 9001 and orders[0]["time_expiration"] == 0
+        assert gw.open_positions() == [{"position_id": 555, "sl": 2590.0, "tp": 2650.0}]
 
 
 # --------------------------------------------------------------------------- cloud feed (worker step)

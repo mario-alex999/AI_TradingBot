@@ -549,6 +549,14 @@ class MetaApiGateway:
                 return out
             offset += len(page)
 
+    def open_positions(self) -> list[dict[str, Any]]:
+        """The stop-loss and take-profit of each open position as the broker holds them now (read-only GET /positions).
+        Deal history does not always carry them (MetaApi leaves them out of a filled limit order's entry deal)."""
+        self._require()
+        body = self.api.read("/positions", what="open positions")
+        return [{"position_id": _int_id(p.get("id")), "sl": _num(p.get("stopLoss")), "tp": _num(p.get("takeProfit"))}
+                for p in (body if isinstance(body, list) else []) if p.get("id")]
+
     def pending_orders(self) -> list[dict[str, Any]]:
         """Pending orders in the MT5 ``orders_get`` field names. Read-only: nothing here can place or cancel one."""
         self._require()

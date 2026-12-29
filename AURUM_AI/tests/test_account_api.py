@@ -316,3 +316,25 @@ def test_open_trades_lists_pending_orders(client, env):
     assert p["ticket"] == "900" and p["instrument"] == "EURUSD" and p["side"] == "sell" and p["orderType"] == "sell_limit"
     assert p["entryPrice"] == 1.12 and p["stopLoss"] == 1.125 and p["takeProfit"] == 1.11 and p["currentPrice"] == 1.1010
     assert p["floatingPnl"] is None
+
+
+def test_open_positions_take_their_stop_and_target_from_the_broker(env):
+    """A filled limit order's entry deal from MetaApi has no stop-loss; without the broker's own levels Module 06 saw
+    an open position with no stop and blocked every new trade as unbounded risk (R041)."""
+    eng, _, now = env
+    rec = AccountRecorder(eng, login=777)
+    no_levels = [deal(20, 300, 0, 0, 0.04, 1.27883, now - timedelta(minutes=5))]
+    gw = SimpleNamespace(deals=lambda a, b: no_levels, clock=SimpleNamespace(to_utc=to_utc),
+                         open_positions=lambda: [{"position_id": 300, "sl": 1.27788, "tp": 1.28231},
+                                                 {"position_id": 999, "sl": 1.0, "tp": 2.0}])
+    out = rec.sync_deals(gw, 30, now, login=777)
+    assert out["levels"] == 1
+    with session_scope(eng) as s:
+        r = s.query(TradeRecord).filter(TradeRecord.position_id == 300).one()
+        assert (r.stop_loss, r.take_profit) == (1.27788, 1.28231)
+    gw.open_positions = lambda: [{"position_id": 300, "sl": 0.0, "tp": 0.0}]      # the broker says: no stop
+    rec.sync_deals(gw, 30, now, login=777)
+    with session_scope(eng) as s:
+        assert s.query(TradeRecord).filter(TradeRecord.position_id == 300).one().stop_loss is None
+    gw.open_positions = lambda: (_ for _ in ()).throw(ConnectionError("down"))     # a failed read keeps the deals
+    assert "levels" not in rec.sync_deals(gw, 30, now, login=777)
