@@ -218,3 +218,26 @@ def test_a_loss_limit_locks_only_the_account_that_reached_it(h, db):
     one = svc.assess({**trade, "account_login": "1", "strategy": "other"}, "tester", None, None)
     assert "R060" not in [r["rule_id"] for r in one["rule_violations"]]            # account 1 is not locked
     assert one["decision"] in ("PASS", "REVIEW")
+
+
+def test_a_stop_missing_from_the_deals_comes_from_module_09s_broker_refreshed_record(db, h):
+    """A filled limit order's entry deal carries no stop, so the mirror had none and R041 blocked every trade as
+    unbounded. Module 09's record of the position (refreshed from the broker's open positions) supplies it; a position
+    no record covers still has no stop."""
+    from decimal import Decimal
+    from aurum.approvals.db_models import ManagedPosition
+    with h.engine.begin() as c:
+        for pid in (902, 903):
+            c.execute(insert(TradeRecord).values(id=str(pid), position_id=pid, login=1, symbol="GBPUSD", broker_symbol="GBPUSD",
+                                                 side="buy", status="open", volume=0.01, open_time=NOW - timedelta(hours=1),
+                                                 open_price=1.28, stop_loss=None, strategy="ob"))
+        c.execute(insert(ManagedPosition).values(position_id="902", account_login="1", symbol="GBPUSD", side="BUY",
+                                                 volume=Decimal("0.01"), entry_price=Decimal("1.28"), stop_loss=Decimal("1.27788"),
+                                                 take_profit=Decimal("1.28231"), status="OPEN", source="module09"))
+        c.execute(insert(ManagedPosition).values(position_id="903", account_login="2", symbol="GBPUSD", side="BUY",
+                                                 volume=Decimal("0.01"), entry_price=Decimal("1.28"), stop_loss=Decimal("1.27"),
+                                                 status="OPEN", source="module09"))      # another account's position
+    by_id = {p.id: p for p in db.open_positions()}
+    assert by_id["902"].stop_loss == D("1.27788") and by_id["902"].take_profit == D("1.28231")
+    assert by_id["903"].stop_loss is None
+    assert by_id["901"].stop_loss == D("2640")                     # a stop from the deals is used as it is
