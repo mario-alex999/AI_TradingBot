@@ -66,18 +66,31 @@ class FakeRisk:
         self.cancelled: set[str] = set()
         self.invalid: set[str] = set()
         self.calls: list[str] = []
+        self.overrides_seen: list[dict[str, Any] | None] = []
 
     def _up(self) -> None:
         if self.unavailable:
             raise GatewayUnavailable("Module 06 is unavailable (test)")
 
-    def assess(self, proposal: dict[str, Any], actor: str, correlation_id: str, idempotency_key: str) -> dict[str, Any]:
+    def assess(self, proposal: dict[str, Any], actor: str, correlation_id: str, idempotency_key: str,
+               overrides: dict[str, Any] | None = None) -> dict[str, Any]:
         self._up()
         self.calls.append("assess")
+        self.overrides_seen.append(overrides)
         aid = str(uuid.uuid4())
-        r = {"assessment_id": aid, "decision": self.decision, "final_volume": self.volume if self.decision in ("PASS", "REVIEW") else "0",
+        decision, warnings, violations = self.decision, list(self.warnings), list(self.violations)
+        if overrides and overrides.get("by"):
+            # mirrors Module 06 rules.apply_overrides: an overridable block named in the override becomes a warning
+            names = set(overrides.get("rules") or [])
+            hit = [v for v in violations if v.get("overridable") and v.get("rule_id") in names]
+            violations = [v for v in violations if v not in hit]
+            warnings += [{**v, "severity": "WARNING", "overridden": True, "message": f"Overridden by {overrides['by']}: {v.get('message')}",
+                          "evidence": {"overridden": True, "overridden_by": overrides["by"]}} for v in hit]
+            if decision == "BLOCK" and not violations:
+                decision = "REVIEW"
+        r = {"assessment_id": aid, "decision": decision, "final_volume": self.volume if decision in ("PASS", "REVIEW") else "0",
              "risk_pct": "0.50", "monetary_risk": "20.00", "potential_reward": "50.00", "risk_reward": "2.50",
-             "warnings": list(self.warnings), "rule_violations": list(self.violations), "errors": [],
+             "warnings": warnings, "rule_violations": violations, "errors": [],
              "config_version": 1, "timestamp": self.clock(), "expires_at": self.clock() + timedelta(minutes=5),
              "market_status": {"volatility_regime": "NORMAL"}, "proposal": proposal}
         self.assessments[aid] = r

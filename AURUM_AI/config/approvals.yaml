@@ -24,6 +24,7 @@ review:
   close_when_price_passes_levels: true  # close an open request once the price reaches its stop-loss or take-profit
   auto_revalidate_on_approve: true  # an assessment older than risk_max_age_seconds is redone at the moment of approval
   near_entry_alert_fraction: "0.5"  # remind once when price is within 0.5 x the stop distance of the entry (0 = off)
+  allow_risk_override: true  # a person may override a Module 06 BLOCK made only of limit rules after reviewing it
   require_comment_on_approve: false
   rejection_reason_required: true
   rejection_reasons:

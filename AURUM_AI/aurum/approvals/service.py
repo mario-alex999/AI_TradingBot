@@ -6,7 +6,10 @@ result. Trade management follows the same pattern for open positions.
 
 Rules that hold everywhere:
 - Only a signed-in person can decide; services (n8n, Module 09) cannot. Silence, timeouts and AI confidence never approve.
-- A Module 06 BLOCK or ERROR can never be approved. REVIEW needs every warning acknowledged (or is refused, per policy).
+- A Module 06 BLOCK or ERROR is never approved as it stands. REVIEW needs every warning acknowledged (or is refused, per
+  policy). With review.allow_risk_override a signed-in person who reviewed a BLOCK made only of limit rules (Module 06
+  ``OVERRIDABLE``) can override it: Module 06 reassesses with those rules overridden, they come back as warnings (REVIEW),
+  and the person still has to acknowledge them and confirm the values to approve. ERROR and every other block stand.
 - Status changes follow ``states.py`` inside one serialised transaction that re-reads the row and checks its version, so
   two people (or a person and the expiry job) cannot both win. Unique constraints back this up in the database.
 - Every change writes an audit row and its outbox event in the same transaction. Notifications never affect a decision.
@@ -327,10 +330,13 @@ class ApprovalService:
         return p
 
     def _assess(self, idea: TradeIdea, v: TradeIdeaVersion, purpose: str, correlation_id: str,
-                account_login: str | None = None) -> dict[str, Any] | None:
+                account_login: str | None = None, overrides: dict[str, Any] | None = None) -> dict[str, Any] | None:
         key = f"m07:{idea.idea_id}:v{v.version}:{purpose}:{uuid.uuid4().hex[:12]}"
         self._release_screenings(idea, purpose, correlation_id)
         try:
+            if overrides:
+                return self.risk.assess(self._proposal(idea, v, account_login), "module_07", correlation_id, key,
+                                        overrides=overrides)
             return self.risk.assess(self._proposal(idea, v, account_login), "module_07", correlation_id, key)
         except GatewayUnavailable as exc:
             log.warning("Module 06 unavailable during %s", purpose, extra={"idea": idea.idea_id, "error": str(exc)})
@@ -441,9 +447,14 @@ class ApprovalService:
                                  recipient_user_id=req.assigned_user_id)
             if decision in ("BLOCK", "ERROR"):
                 blockers = [f"{r.get('rule_id')}: {r.get('message')}" for r in (risk or {}).get("rule_violations", []) + (risk or {}).get("errors", [])]
+                can_override = policy.review.allow_risk_override and self.override_possible(risk)
+                text = "; ".join(blockers)[:800] or "Module 06 returned no usable assessment."
+                if can_override:
+                    text += " These are limit blocks: open the request in AURUM to review the risk and approve anyway."
                 self.repo.notify(s, dedupe_key=f"risk-blocked:{req.approval_id}", event_type="risk.blocked", priority="high",
-                                 title=f"Risk {decision}: {req.direction} {req.symbol} cannot be approved",
-                                 message="; ".join(blockers)[:900] or "Module 06 returned no usable assessment.", at=now,
+                                 title=(f"Risk {decision}: {req.direction} {req.symbol}, review to override" if can_override
+                                        else f"Risk {decision}: {req.direction} {req.symbol} cannot be approved"),
+                                 message=text[:900], at=now,
                                  recipients=recipients, channels=channels, approval_id=req.approval_id)
             return self.request_view(req)
 
@@ -467,8 +478,35 @@ class ApprovalService:
         req.risk_amount = D(r.get("monetary_risk"))
         req.risk_pct = D(r.get("risk_pct"))
         req.risk_reward = D(r.get("risk_reward"))
-        req.risk_warnings = jsonable([{"rule_id": w.get("rule_id"), "name": w.get("name"), "message": w.get("message")}
+        req.risk_warnings = jsonable([{"rule_id": w.get("rule_id"), "name": w.get("name"), "message": w.get("message"),
+                                       **({"overridden": True, "overridden_by": (w.get("evidence") or {}).get("overridden_by")}
+                                          if w.get("overridden") or (w.get("evidence") or {}).get("overridden") else {})}
                                       for w in r.get("warnings") or []])
+
+    @staticmethod
+    def _overrides_of(req: ApprovalRequest) -> dict[str, Any] | None:
+        """The override a person already made on this request, carried into every later Module 06 assessment of it
+        (revalidation, approval, hand-off) so the reviewed limit blocks are not re-raised. New blocks are never covered."""
+        ov = [w for w in req.risk_warnings or [] if w.get("overridden")]
+        if not ov:
+            return None
+        return {"rules": sorted({str(w.get("rule_id")) for w in ov}), "by": str(ov[0].get("overridden_by") or "reviewer")}
+
+    @staticmethod
+    def blocks_of(risk: dict[str, Any] | None) -> list[dict[str, Any]]:
+        """The hard blocks and errors of one Module 06 result, each marked overridable or not."""
+        r = risk or {}
+        out = [{"rule_id": b.get("rule_id"), "name": b.get("name"), "reason_code": b.get("reason_code"), "message": b.get("message"),
+                "kind": "block", "overridable": bool(b.get("overridable"))} for b in r.get("rule_violations") or []]
+        out += [{"rule_id": e.get("rule_id"), "name": e.get("name"), "reason_code": e.get("reason_code"),
+                 "message": e.get("message"), "kind": "error", "overridable": False} for e in r.get("errors") or []]
+        return out
+
+    @classmethod
+    def override_possible(cls, risk: dict[str, Any] | None) -> bool:
+        r = risk or {}
+        blocks = cls.blocks_of(r)
+        return r.get("decision") == "BLOCK" and bool(blocks) and all(b["overridable"] for b in blocks)
 
     def _store_risk(self, s: Session, approval_id: str | None, idea_id: str | None, version: int | None, purpose: str,
                     risk: dict[str, Any] | None, now: datetime, management_request_id: str | None = None) -> None:
@@ -704,8 +742,11 @@ class ApprovalService:
             if body.get("evidence_hash") != snap.content_hash:
                 errs.append("The evidence changed since you viewed it. Review the current evidence before approving.")
         # 8/9: risk decision and REVIEW policy
-        if req.risk_decision in ("BLOCK", "ERROR"):
-            errs.append(f"Module 06 decision is {req.risk_decision}. It can never be approved, by anyone.")
+        if req.risk_decision == "BLOCK" and rv.allow_risk_override and self.override_possible(self._current_risk_payload(s, req)):
+            errs.append("Module 06 decision is BLOCK. Review the blocks and override them first (only limit blocks can be "
+                        "overridden); then approve the reassessed request.")
+        elif req.risk_decision in ("BLOCK", "ERROR"):
+            errs.append(f"Module 06 decision is {req.risk_decision}. It can never be approved as it stands.")
         elif req.risk_decision == "REVIEW":
             if rv.risk_review_policy == "block":
                 errs.append("Policy does not allow approving a Module 06 REVIEW decision.")
@@ -968,9 +1009,10 @@ class ApprovalService:
         self._cancel_assessment_later(assessment, "Cancelled in Module 07.")
         return view
 
-    def revalidate_risk(self, approval_id: str, who: Principal | Actor) -> dict[str, Any]:
+    def revalidate_risk(self, approval_id: str, who: Principal | Actor, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
         """Fresh Module 06 assessment and evidence for an open request. The request version increases, so anyone holding the
-        old view must review again before approving."""
+        old view must review again before approving. An override already made on the request is carried forward;
+        ``overrides`` (only from override_risk) replaces it."""
         actor = who if isinstance(who, Actor) else Actor.of(who)
         with self.repo.read() as s:
             req = self._load(s, approval_id, lock=False)
@@ -980,9 +1022,10 @@ class ApprovalService:
                 raise ApprovalError(409, "NOT_PENDING", f"Only an open request can be revalidated (this one is {req.status}).")
             idea, v = s.get(TradeIdea, req.idea_id), self._version(s, req.idea_id, req.idea_version)
             old = req.risk_assessment_id
+            carried = overrides if overrides is not None else self._overrides_of(req)
             s.expunge_all()
         self._cancel_assessment_later(old, "Replaced by a revalidation in Module 07.")    # frees R047 for the new one
-        risk = self._assess(idea, v, "revalidate", req.correlation_id, req.account_login)
+        risk = self._assess(idea, v, "revalidate", req.correlation_id, req.account_login, overrides=carried)
         ev = self._gather(idea, v, risk)
         now = self.now()
         with self.repo.write() as s:
@@ -1018,6 +1061,60 @@ class ApprovalService:
         if raise_after is not None:
             self._cancel_assessment_later(stale, "Request closed during revalidation.")
             raise raise_after
+        return view
+
+    def _current_risk_payload(self, s: Session, req: ApprovalRequest) -> dict[str, Any] | None:
+        """The Module 06 result the request currently stands on, as received."""
+        rows = s.execute(select(RiskAssessmentSnapshot).where(RiskAssessmentSnapshot.approval_id == req.approval_id)
+                         .order_by(RiskAssessmentSnapshot.created_at.desc())).scalars().all()
+        for r in rows:
+            if req.risk_assessment_id is None or r.assessment_id == req.risk_assessment_id:
+                return r.payload
+        return None
+
+    def override_risk(self, approval_id: str, who: Principal, body: dict[str, Any]) -> dict[str, Any]:
+        """A person overrides a Module 06 BLOCK after reviewing it. Allowed only when review.allow_risk_override is on, the
+        request is open, the person saw its current version, and every block is a limit block (Module 06 OVERRIDABLE) that
+        the person named in ``rules``. Module 06 then reassesses with those rules overridden: the result is normally REVIEW,
+        with each overridden rule as a warning, and the person still has to acknowledge the warnings and confirm the values
+        to approve. Nothing is approved here. If the fresh assessment shows a block that cannot be overridden, it stays
+        BLOCK and the response says so."""
+        if not who.is_human or not who.can(perm.DECIDE):
+            raise ApprovalError(403, "FORBIDDEN", "Only a signed-in person who can approve trades can override a risk block.")
+        policy = self.policy_obj()
+        if not policy.review.allow_risk_override:
+            raise ApprovalError(403, "OVERRIDE_DISABLED", "Risk overrides are switched off (Settings > Approval timing).")
+        wanted = {str(x).upper() for x in body.get("rules") or []}
+        with self.repo.read() as s:
+            req = self._load(s, approval_id, lock=False)
+            self._visible(s, req, who)
+            if req.status not in (S.PENDING.value, S.UNDER_REVIEW.value):
+                raise ApprovalError(409, "NOT_PENDING", f"Only an open request can be overridden (this one is {req.status}).")
+            if req.risk_decision != "BLOCK":
+                raise ApprovalError(409, "NOT_BLOCKED", f"The risk decision is {req.risk_decision}; there is no block to override.")
+            if int(body.get("request_version") or 0) != req.version:
+                raise ApprovalError(409, "VERSION_CHANGED", "The request changed since you viewed it. Review the current risk first.")
+            payload = self._current_risk_payload(s, req)
+            s.expunge_all()
+        blocks = self.blocks_of(payload)
+        fixed = [b for b in blocks if not b["overridable"]]
+        if not blocks or fixed:
+            raise ApprovalError(409, "NOT_OVERRIDABLE", "This block cannot be overridden: " + "; ".join(
+                f"{b['rule_id']}: {b['message']}" for b in fixed or blocks)[:900], {"blocks": fixed or blocks})
+        need = {str(b["rule_id"]) for b in blocks}
+        if wanted != need:
+            raise ApprovalError(422, "OVERRIDE_RULES_MISMATCH", "Name exactly the blocks you reviewed: " + ", ".join(sorted(need)) + ".",
+                                {"expected": sorted(need)})
+        rules = sorted(need | {w for w in (self._overrides_of(req) or {}).get("rules", [])})
+        view = self.revalidate_risk(approval_id, who, overrides={"rules": rules, "by": who.username})
+        now = self.now()
+        with self.repo.write() as s:
+            req = self._load(s, approval_id)
+            self.repo.audit(s, actor=who.username, actor_kind="user", action="risk.overridden", entity_type="approval_request",
+                            entity_id=approval_id, approval_id=approval_id, idea_id=req.idea_id, at=now,
+                            correlation_id=req.correlation_id,
+                            details={"rules": rules, "comment": str(body.get("comment") or "")[:500],
+                                     "after": req.risk_decision, "assessment_id": req.risk_assessment_id})
         return view
 
     # ==== expiry ================================================================================================================
@@ -1301,7 +1398,8 @@ class ApprovalService:
                     problems += ["Module 06: " + r for r in check_old.get("reasons") or []]
                 elif full:
                     self.risk.cancel(req.risk_assessment_id, "module_07", "Replaced by the handoff revalidation.", req.correlation_id)
-                    fresh = self._assess(idea, v, "handoff", req.correlation_id, req.account_login)
+                    fresh = self._assess(idea, v, "handoff", req.correlation_id, req.account_login,
+                                         overrides=self._overrides_of(req))
                     if fresh is None:
                         unavailable = True
                     else:
@@ -2360,7 +2458,9 @@ class ApprovalService:
                 "risk_reward": req.risk_reward, "ai_confidence": req.ai_confidence, "risk_decision": req.risk_decision,
                 "risk_assessment_id": req.risk_assessment_id, "risk_assessed_at": req.risk_assessed_at,
                 "risk_expires_at": req.risk_expires_at, "risk_config_version": req.risk_config_version,
-                "risk_warnings": req.risk_warnings or [], "evidence_snapshot_id": req.evidence_snapshot_id,
+                "risk_warnings": req.risk_warnings or [],
+                "risk_overridden": sorted({str(w.get("rule_id")) for w in req.risk_warnings or [] if w.get("overridden")}),
+                "evidence_snapshot_id": req.evidence_snapshot_id,
                 "evidence_hash": req.evidence_hash, "analysis_version": req.analysis_version,
                 "policy_version": req.policy_version, "account_login": req.account_login,
                 "assigned_user_id": req.assigned_user_id, "approvals_required": req.approvals_required,
@@ -2427,8 +2527,14 @@ class ApprovalService:
             related = s.execute(select(ApprovalRequest.approval_id, ApprovalRequest.status, ApprovalRequest.idea_version,
                                        ApprovalRequest.created_at).where(ApprovalRequest.idea_id == req.idea_id)
                                 .order_by(ApprovalRequest.created_at)).all()
+            current = next((r.payload for r in reversed(risks)
+                            if req.risk_assessment_id is None or r.assessment_id == req.risk_assessment_id), None)
+            pol = self._policy(s)[0]
             return {
                 "request": self.request_view(req),
+                "risk_blocks": self.blocks_of(current) if req.risk_decision in ("BLOCK", "ERROR") else [],
+                "override_possible": bool(pol.review.allow_risk_override and req.status in (S.PENDING.value, S.UNDER_REVIEW.value)
+                                          and req.risk_decision == "BLOCK" and self.override_possible(current)),
                 "idea": {"idea_id": idea.idea_id, "source": idea.source, "source_ref": idea.source_ref, "market": idea.market,
                          "status": idea.status, "current_version": idea.current_version, "expires_at": idea.expires_at},
                 "versions": [{"version": v.version, "direction": v.direction, "entry": v.entry, "entry_low": v.entry_low,

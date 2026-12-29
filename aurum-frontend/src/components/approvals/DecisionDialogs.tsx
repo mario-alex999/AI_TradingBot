@@ -3,7 +3,7 @@ import { AlertTriangle, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/common/Button';
 import { formatCurrency, formatNumber, formatPercent } from '@/utils/format';
 import { newRequestId } from '@/services/approvalService';
-import type { ApprovalPrice, ApprovalRequest, ApproveBody, ModifyBody, RejectBody } from '@/types/approvals';
+import type { ApprovalPrice, ApprovalRequest, ApproveBody, ModifyBody, RejectBody, RiskBlock } from '@/types/approvals';
 import { LivePrice } from './LivePrice';
 import { Countdown, Field, Modal, ProblemList } from './ApprovalBits';
 import { deadTradeReason, errorProblems, priceDigits } from '@/utils/approvals';
@@ -297,6 +297,86 @@ export function ModifyDialog({
           onClick={() => onSubmit({ clientRequestId, requestVersion: request.version, kinds, changes, comment: comment.trim() || undefined })}
         >
           Request changes
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * Override a Module 06 BLOCK made only of limit rules. The person ticks each block after reading it; Module 06 then
+ * reassesses with those rules overridden. Nothing is approved here: the reassessed request still needs Approve, where the
+ * overridden rules appear as warnings to acknowledge. A bigger size (for example the broker minimum lot) can break more
+ * limits; those come back as new blocks to review in the same way.
+ */
+export function OverrideDialog({
+  open,
+  request,
+  blocks,
+  onClose,
+  onSubmit,
+  pending,
+  error,
+}: {
+  open: boolean;
+  request: ApprovalRequest;
+  blocks: RiskBlock[];
+  onClose: () => void;
+  onSubmit: (b: { rules: string[]; requestVersion: number; comment?: string }) => void;
+  pending: boolean;
+  error: unknown;
+}) {
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [comment, setComment] = useState('');
+  const all = blocks.every((b) => ticked.includes(b.ruleId));
+  return (
+    <Modal open={open} title={`Override the risk block on ${request.symbol}?`} onClose={onClose} wide>
+      <p className="text-sm text-ink-muted">
+        Module 06 blocked this trade on the limits below. Overriding asks Module 06 to check it again with these limits set
+        aside. Nothing is approved yet: you then see the new size and risk, and approve or reject as usual.
+      </p>
+      <fieldset className="mt-3 rounded-md border border-down/40 bg-down-faint p-3" data-testid="override-blocks">
+        <legend className="flex items-center gap-1 px-1 text-xs font-semibold text-down-text">
+          <AlertTriangle className="h-3.5 w-3.5" aria-hidden /> Tick each block you reviewed
+        </legend>
+        {blocks.map((b) => (
+          <label key={b.ruleId} className="mt-1.5 flex items-start gap-2 text-xs text-ink">
+            <input
+              type="checkbox"
+              className="mt-0.5 accent-gold"
+              checked={ticked.includes(b.ruleId)}
+              onChange={(e) => setTicked((t) => (e.target.checked ? [...t, b.ruleId] : t.filter((x) => x !== b.ruleId)))}
+            />
+            <span>
+              <strong>{b.ruleId}{b.name ? ` ${b.name}` : ''}:</strong> {b.message}
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {blocks.some((b) => b.ruleId === 'R018') && (
+        <p className="mt-2 text-xs text-ink-muted">
+          Overriding R018 trades the broker&apos;s minimum lot, which risks more than your per-trade budget. The real amount is
+          shown after the check.
+        </p>
+      )}
+      <label htmlFor="override-comment" className="mt-3 block text-xs font-medium text-ink-muted">
+        Note (optional, kept in the audit trail)
+      </label>
+      <textarea id="override-comment" className="field mt-1 h-14 w-full" value={comment} onChange={(e) => setComment(e.target.value)} />
+      {!!error && <div className="mt-3"><ProblemList title="Not overridden" problems={errorProblems(error)} /></div>}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>
+          Keep blocked
+        </Button>
+        <Button
+          variant="primary"
+          icon={<ShieldCheck className="h-4 w-4" aria-hidden />}
+          disabled={!all}
+          disabledReason="Tick every block first"
+          loading={pending}
+          onClick={() => onSubmit({ rules: blocks.map((b) => b.ruleId), requestVersion: request.version, comment: comment.trim() || undefined })}
+        >
+          Override and check again
         </Button>
       </div>
     </Modal>

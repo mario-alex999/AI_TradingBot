@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Ban, Check, PencilLine, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import { ArrowLeft, Ban, Check, PencilLine, RefreshCw, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Card, CardBody, CardHeader } from '@/components/common/Card';
 import { QueryState } from '@/components/common/QueryState';
@@ -8,7 +8,7 @@ import { Button } from '@/components/common/Button';
 import { Badge } from '@/components/common/Badge';
 import { Countdown, DirectionBadge, Field, Modal, ProblemList, RiskBadge, StatusBadge } from '@/components/approvals/ApprovalBits';
 import { deadTradeReason, errorProblems, priceDigits } from '@/utils/approvals';
-import { ApproveDialog, ModifyDialog, RejectDialog } from '@/components/approvals/DecisionDialogs';
+import { ApproveDialog, ModifyDialog, OverrideDialog, RejectDialog } from '@/components/approvals/DecisionDialogs';
 import { EvidencePanel } from '@/components/approvals/EvidencePanel';
 import { useApprovalActions, useApprovalDetail, useApprovalEvidence, useApprovalHistory, useApprovalPolicy, useApprovalPrice } from '@/hooks/useApprovals';
 import { LivePrice } from '@/components/approvals/LivePrice';
@@ -19,7 +19,7 @@ import { formatCurrency, formatDateTime, formatNumber, formatPercent } from '@/u
 import type { ApprovalDetail } from '@/types/approvals';
 import { SignInRequired } from './ApprovalsPage';
 
-type Dialog = 'approve' | 'reject' | 'modify' | 'cancel' | null;
+type Dialog = 'approve' | 'reject' | 'modify' | 'cancel' | 'override' | null;
 
 export default function ApprovalDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -60,6 +60,8 @@ function Detail({ d }: { d: ApprovalDetail }) {
   const priceQuery = useApprovalPrice(r.approvalId, open);
   const price = priceQuery.data?.data ?? null;
   const dead = open ? deadTradeReason(price) : undefined;
+  const blocks = d.riskBlocks ?? [];
+  const canOverride = open && canDecide && !!d.overridePossible;
 
   // Opening the request marks it "under review". This never approves anything.
   const { mutate: markReview } = act.review;
@@ -69,8 +71,10 @@ function Detail({ d }: { d: ApprovalDetail }) {
 
   const approveBlocked = !open
     ? `This request is ${r.status.toLowerCase().replace(/_/g, ' ')}`
-    : r.riskDecision === 'BLOCK' || r.riskDecision === 'ERROR'
-      ? `Module 06 returned ${r.riskDecision}. A blocked trade can never be approved.`
+    : r.riskDecision === 'BLOCK' && d.overridePossible
+      ? 'Blocked on limits: review the blocks and press Override first'
+      : r.riskDecision === 'BLOCK' || r.riskDecision === 'ERROR'
+      ? `Module 06 returned ${r.riskDecision}. This block cannot be overridden.`
       : !r.canApprove
         ? 'This request can no longer be approved'
         : !canDecide
@@ -99,10 +103,35 @@ function Detail({ d }: { d: ApprovalDetail }) {
       />
 
       {(r.riskDecision === 'BLOCK' || r.riskDecision === 'ERROR') && open && (
-        <div role="alert" className="flex gap-2 rounded-card border border-down/40 bg-down-faint px-4 py-3 text-sm text-down-text">
-          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-          Module 06 {r.riskDecision === 'BLOCK' ? 'blocked this trade' : 'could not assess this trade'}. It cannot be approved by anyone. You can reject it, or revalidate the risk if conditions
-          have changed.
+        <div role="alert" className="flex flex-col gap-2 rounded-card border border-down/40 bg-down-faint px-4 py-3 text-sm text-down-text" data-testid="risk-block-banner">
+          <div className="flex gap-2">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <span>
+              {r.riskDecision === 'ERROR'
+                ? 'Module 06 could not assess this trade. It cannot be approved; revalidate the risk if conditions have changed, or reject it.'
+                : d.overridePossible
+                  ? 'Module 06 blocked this trade on the limits below. You can review them and override, then approve or reject as usual.'
+                  : 'Module 06 blocked this trade. At least one block below cannot be overridden (data, broker, market, loss-limit or lock rule). You can reject it, or revalidate the risk if conditions have changed.'}
+            </span>
+          </div>
+          {blocks.length > 0 && (
+            <ul className="ml-6 flex flex-col gap-1 text-ink">
+              {blocks.map((b) => (
+                <li key={`${b.kind}-${b.ruleId}`} className="flex flex-wrap items-center gap-2">
+                  <Badge tone="down">{b.ruleId}</Badge>
+                  <span>{b.message}</span>
+                  {b.kind === 'block' && <span className="text-xs text-neutral">{b.overridable ? 'limit: can be overridden' : 'cannot be overridden'}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {canOverride && (
+            <div className="ml-6">
+              <Button size="sm" variant="primary" icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden />} onClick={() => setDialog('override')}>
+                Review and override…
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
@@ -158,6 +187,7 @@ function Detail({ d }: { d: ApprovalDetail }) {
                     <li key={w.ruleId} className="flex gap-2 text-sm">
                       <Badge tone="warn">{w.ruleId}</Badge>
                       <span className="text-ink">{w.message}</span>
+                      {w.overridden && <Badge tone="down">overridden</Badge>}
                     </li>
                   ))}
                 </ul>
@@ -326,6 +356,26 @@ function Detail({ d }: { d: ApprovalDetail }) {
                 title: x.status === 'INVALIDATED' ? 'Approved, but final validation failed' : 'Trade approved',
                 description: x.status === 'INVALIDATED' ? x.statusReason ?? undefined : 'Handed to Module 09 for execution checks.',
               });
+            },
+          })
+        }
+      />
+      <OverrideDialog
+        open={dialog === 'override'}
+        request={r}
+        blocks={blocks}
+        pending={act.overrideRisk.isPending}
+        error={act.overrideRisk.error}
+        onClose={() => (setDialog(null), act.overrideRisk.reset())}
+        onSubmit={(b) =>
+          act.overrideRisk.mutate(b, {
+            onSuccess: (x) => {
+              setDialog(null);
+              toast(
+                x.riskDecision === 'BLOCK'
+                  ? { tone: 'warning', title: 'Still blocked', description: 'The new check found more blocks. Review them below.' }
+                  : { tone: 'info', title: `Risk rechecked: ${x.riskDecision}`, description: 'Check the new size and risk, then approve or reject.' },
+              );
             },
           })
         }

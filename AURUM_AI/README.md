@@ -285,7 +285,8 @@ Start with [docs/MODULE_06_README.md](docs/MODULE_06_README.md). n8n in Docker: 
 Every trade idea needs an explicit, signed-in person to approve it, after Module 06 and 14 server-side checks.
 **APPROVE** creates an execution *request* for Module 09, which re-checks it and places it on the DEMO account as a limit
 order at the approved entry (at market only when the price is already slightly better than the entry).
-Module 07 never places, modifies or closes a trade and never connects to MT5. A Module 06 BLOCK can never be approved.
+Module 07 never places, modifies or closes a trade and never connects to MT5. A Module 06 BLOCK can never be approved as it stands; a person can override a block made only of limit rules after
+reviewing it (docs/module07/RISK_OVERRIDE.md).
 
 ```
 python -m aurum.cli init-db

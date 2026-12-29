@@ -22,4 +22,8 @@ Standing instructions from the project owner. Follow them in every session witho
   and only after a fresh Module 06 check at the moment of sending. It ships switched off (`EXECUTION_MODE=off`). Never
   add live (real-money) trading, an endpoint that submits an order, or a retry of an order whose outcome is unknown.
 - n8n must never connect to MT5 or the broker. Module 01 is read-only and demo accounts only.
-- Module 06 makes risk decisions; Module 07 records human approvals. Workflows report those decisions unchanged.
+- Module 06 makes risk decisions; Module 07 records human approvals. Workflows report those decisions unchanged. The one
+  exception, asked for by the owner: a signed-in person may override a Module 06 BLOCK made only of limit rules
+  (`aurum/risk/rules.py` `OVERRIDABLE`) after reviewing it, through Module 07 (`AURUM_AI/docs/module07/RISK_OVERRIDE.md`).
+  Never let automation, n8n or a request body override a block, and never add data, broker, market, loss-limit or lock
+  rules to `OVERRIDABLE`.

@@ -71,6 +71,9 @@ These are settings rather than environment variables, listed here for completene
     at the moment of approval instead of refusing it; a changed size, risk or warning still refuses.
   - `near_entry_alert_fraction` (0 in code, 0.5 in the seed): one reminder when the price is within this fraction of
     the stop distance of the entry while the request is open.
+  - `allow_risk_override` (true): a person may override a Module 06 `BLOCK` made only of limit rules after reviewing it
+    (`POST /approvals/{id}/override-risk`); with false a `BLOCK` is never approved and WF08-04 does not send blocked
+    ideas to a person. See [RISK_OVERRIDE.md](RISK_OVERRIDE.md).
   - `require_comment_on_approve`, `rejection_reasons`, `required_evidence`.
   - `multi_person` (`enabled`, `required_approvals`, `min_risk_pct`), `reviewers_see_assigned_only`.
 - `handoff`: `revalidate_risk` (`always` | `if_older_than`), `revalidate_if_older_than_seconds`, `allowed_accounts`.

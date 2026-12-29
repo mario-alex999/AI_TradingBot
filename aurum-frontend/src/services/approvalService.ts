@@ -71,6 +71,9 @@ export const requestModification = (id: string, body: ModifyBody) =>
   apiPost<{ modificationId: string; status: string; newApproval?: ApprovalRequest }>(`/approvals/${enc(id)}/request-modification`, body);
 export const cancelApproval = (id: string, reason: string) => apiPost<ApprovalRequest>(`/approvals/${enc(id)}/cancel`, { reason });
 export const revalidateRisk = (id: string) => apiPost<ApprovalRequest>(`/approvals/${enc(id)}/revalidate-risk`);
+/** Override a limit-only Module 06 BLOCK after reviewing it. Module 06 reassesses; nothing is approved by this call. */
+export const overrideRisk = (id: string, body: { rules: string[]; requestVersion: number; comment?: string }) =>
+  apiPost<ApprovalRequest>(`/approvals/${enc(id)}/override-risk`, body);
 export const syncIdeas = () => apiPost<{ ingested: number; closed: number; errors: number }>('/approvals/sync');
 export const markApprovalNotificationsRead = (id?: string) => apiPost<{ marked: number }>('/approvals/notifications/read', id ? { id } : {});
 export const updatePolicy = (policy: unknown, reason: string, expectedVersion: number) =>

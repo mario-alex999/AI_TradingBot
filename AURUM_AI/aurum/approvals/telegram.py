@@ -441,9 +441,12 @@ class TelegramService:
                 if v["status"] == "PENDING":
                     v = self.approvals.start_review(approval_id, who)
                 if not v.get("can_approve"):
-                    self._edit(chat_id, message_id, request_text(v, dash, f"Cannot be approved (status {v['status']}, "
-                                                                          f"risk {v['risk_decision']})"), None)
-                    self._answer(cq_id, "This trade cannot be approved.")
+                    blocked = v["risk_decision"] == "BLOCK" and v["status"] in ("PENDING", "UNDER_REVIEW")
+                    head = (f"Blocked by risk. Limit blocks can be overridden in AURUM after you review the risk; "
+                            f"open the link below." if blocked else
+                            f"Cannot be approved (status {v['status']}, risk {v['risk_decision']})")
+                    self._edit(chat_id, message_id, request_text(v, dash, head), None)
+                    self._answer(cq_id, "Review the risk in AURUM to override it." if blocked else "This trade cannot be approved.")
                     return {"handled": True, "action": "not_approvable"}
                 self._confirm_view(chat_id, message_id, v, dash, "Confirm approval of exactly these values:")
                 self._answer(cq_id, "Check the values, then press Confirm.")

@@ -1,7 +1,7 @@
 """WF08-04 Human Approval Notification - the backend half.
 
-WF08-03 hands each open Module 05 idea to Module 06. When Module 06 passes one (PASS or REVIEW), WF08-04 makes sure a
-person is asked to decide: it hands the idea to **Module 07**, which opens the approval request and notifies the
+WF08-03 hands each open Module 05 idea to Module 06. When Module 06 passes one (PASS or REVIEW), or blocks it only on
+limit rules a person may override (Module 07 review.allow_risk_override), WF08-04 makes sure a person is asked to decide: it hands the idea to **Module 07**, which opens the approval request and notifies the
 reviewers, and it reports what was sent.
 
 * ``config``    - the versioned ``approval_notifications`` section (off switch, batch size).
@@ -34,7 +34,7 @@ WORKFLOW_ID = "wf08-04-approval-notification"
 WEBHOOK_PATH = "aurum-wf08-04-approval-notification"
 VERSION = "1.0.0"
 WORKFLOW_NAME = "WF08-04 Human Approval Notification"
-TRIGGER_EVENTS = ("risk.assessment.completed", "risk.assessment.requires_review")
+TRIGGER_EVENTS = ("risk.assessment.completed", "risk.assessment.requires_review", "risk.assessment.blocked")
 PRESCREEN_PREFIX = "wf08-03:"                    # idempotency keys of the assessments WF08-03 requests
 PASSED = ("PASS", "REVIEW")
 
@@ -141,12 +141,24 @@ class ApprovalNotifier:
         """The newest WF08-03 assessment per idea."""
         from aurum.database.connection import session_scope
         from aurum.risk.db_models import RiskAssessment as A
-        q = (select(A.trade_idea_id, A.assessment_id, A.decision, A.state)
+        q = (select(A.trade_idea_id, A.assessment_id, A.decision, A.state, A.result)
              .where(A.idempotency_key.like(PRESCREEN_PREFIX + "%"), A.trade_idea_id.is_not(None)).order_by(A.id))
         if idea_ids:
             q = q.where(A.trade_idea_id.in_(idea_ids))
         with session_scope(self.engine) as s:
-            return {i: {"assessment_id": a, "decision": d, "state": st} for i, a, d, st in s.execute(q).all()}
+            return {i: {"assessment_id": a, "decision": d, "state": st,
+                        "overridable": d == "BLOCK" and bool(((r or {}).get("module_07") or {}).get("override_possible"))}
+                    for i, a, d, st, r in s.execute(q).all()}
+
+    def _overrides_allowed(self) -> bool:
+        """Module 07's review.allow_risk_override: may a person override a limit-only block? Unknown counts as no."""
+        try:
+            return bool(self.approvals.policy_obj().review.allow_risk_override)
+        except Exception:  # noqa: BLE001 - cannot read the policy: blocked ideas are not sent
+            return False
+
+    def _asks_person(self, pre: dict[str, Any] | None, overrides: bool) -> bool:
+        return pre is not None and (pre["decision"] in PASSED or (overrides and pre.get("overridable", False)))
 
     def _requests(self, idea_ids: list[str]) -> dict[str, dict[str, Any]]:
         """The newest Module 07 approval request per idea."""
@@ -166,7 +178,8 @@ class ApprovalNotifier:
             row = s.execute(select(TradeCandidate).where(TradeCandidate.candidate_uid == idea_id)).scalar_one_or_none()
             return to_dict(row) if row is not None else None
 
-    def _view(self, idea_id: str, pre: dict[str, Any] | None, req: dict[str, Any] | None, validate: bool) -> dict[str, Any]:
+    def _view(self, idea_id: str, pre: dict[str, Any] | None, req: dict[str, Any] | None, validate: bool,
+              overrides: bool | None = None) -> dict[str, Any]:
         from aurum.decision import lifecycle
         idea = self._candidate(idea_id)
         out: dict[str, Any] = {"idea_id": idea_id, "exists": idea is not None, "ok": False, "reasons": []}
@@ -187,15 +200,19 @@ class ApprovalNotifier:
             out["reasons"].append(f"Module 07 already has an approval request for this idea ({req['status']}).")
         if pre is None:
             out["reasons"].append("Module 06 has not assessed this idea for WF08-03.")
-        elif pre["decision"] not in PASSED:
-            out["reasons"].append(f"Module 06 did not pass this idea ({pre['decision']}).")
+        elif not self._asks_person(pre, self._overrides_allowed() if overrides is None else overrides):
+            out["reasons"].append(f"Module 06 did not pass this idea ({pre['decision']})"
+                                  + (", and its block cannot be overridden." if pre["decision"] == "BLOCK" else "."))
         elif pre["state"] != "active":
             out["reasons"].append(f"The risk assessment is {pre['state']}.")
         elif validate and not out["reasons"]:
             try:
                 check = self.risk.validate_assessment(pre["assessment_id"])
-                if not check.get("valid"):
-                    out["reasons"] += [str(r) for r in check.get("reasons") or ["The risk assessment is no longer valid."]]
+                reasons = [str(r) for r in check.get("reasons") or []]
+                if pre["decision"] == "BLOCK":            # a limit-only block goes to a person to review; the rest still counts
+                    reasons = [r for r in reasons if not r.startswith("Decision is BLOCK")]
+                if reasons or (not check.get("valid") and pre["decision"] != "BLOCK"):
+                    out["reasons"] += reasons or ["The risk assessment is no longer valid."]
             except Exception as exc:  # noqa: BLE001 - cannot confirm it is still valid: do not notify
                 out["reasons"].append(f"Module 06 could not confirm the assessment ({type(exc).__name__}).")
         out["ok"] = not out["reasons"]
@@ -206,9 +223,10 @@ class ApprovalNotifier:
         whatever their state, so the workflow records why each one is skipped."""
         c = self.cfg()
         pre = self._prescreened(idea_ids)
-        ids = list(idea_ids) if idea_ids else [i for i, p in pre.items() if p["decision"] in PASSED and p["state"] == "active"]
+        allowed = self._overrides_allowed()
+        ids = list(idea_ids) if idea_ids else [i for i, p in pre.items() if self._asks_person(p, allowed) and p["state"] == "active"]
         reqs = self._requests(ids)
-        views = [self._view(i, pre.get(i), reqs.get(i), validate=False) for i in ids]
+        views = [self._view(i, pre.get(i), reqs.get(i), validate=False, overrides=allowed) for i in ids]
         items = views if idea_ids else [v for v in views if v["ok"]]
         deferred = items[c.max_ideas_per_run:]
         items = items[:c.max_ideas_per_run]

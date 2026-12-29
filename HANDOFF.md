@@ -91,7 +91,8 @@ API credit; add credit at console.anthropic.com.
   `tests/test_mt5_gateway.py` scans the source for trading calls.
 - **DEMO accounts only**; real and contest accounts are rejected.
 - Never commit `.env` or credentials. Invalid market data is flagged, never deleted.
-- Module 06 decides; it never executes. BLOCK and ERROR cannot be overridden by Module 05, Module 07 or n8n, and no
+- Module 06 decides; it never executes. BLOCK and ERROR cannot be overridden by Module 05, Module 07 or n8n on their
+  own; only a signed-in person can override a limit-only BLOCK after review (AURUM_AI/docs/module07/RISK_OVERRIDE.md), and no
   size is ever rounded up.
 - Frontend changes follow the existing style and theme: extend components, never replace them.
 

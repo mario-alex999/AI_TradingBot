@@ -173,8 +173,37 @@ describe('Module 07 approvals', () => {
     await screen.findByText('Buy EURUSD');
     const btn = screen.getByRole('button', { name: /Approve…/ });
     expect(btn).toBeDisabled();
-    expect(btn).toHaveAttribute('title', expect.stringMatching(/blocked trade can never be approved/));
-    expect(screen.getByRole('alert')).toHaveTextContent(/cannot be approved by anyone/);
+    expect(btn).toHaveAttribute('title', expect.stringMatching(/cannot be overridden/));
+    expect(screen.getByRole('alert')).toHaveTextContent(/cannot be overridden/);
+    expect(screen.queryByRole('button', { name: /Review and override/ })).not.toBeInTheDocument();
+  });
+
+  it('lets a person override a limit-only block after ticking each block, then approve as usual', async () => {
+    let body: Record<string, unknown> | undefined;
+    const blocked = { ...detail({ riskDecision: 'BLOCK', canApprove: false, positionSize: null, riskWarnings: [] }),
+      riskBlocks: [{ ruleId: 'R018', name: 'Minimum lot within budget', reasonCode: 'MIN_VOLUME_EXCEEDS_BUDGET', kind: 'block', overridable: true,
+        message: 'The broker minimum 0.01 lots would risk 1.40% of equity.' }],
+      overridePossible: true };
+    mockApi(
+      DETAIL_ROUTES({}, {
+        'GET /approvals/ap-1': blocked,
+        'POST /approvals/ap-1/override-risk': (c: Cfg) => {
+          body = JSON.parse(c.data ?? '{}');
+          return { status: 200, data: { ...REQ, riskDecision: 'REVIEW', riskOverridden: ['R018'] } };
+        },
+      }),
+    );
+    renderDetail();
+    await screen.findByText('Buy EURUSD');
+    expect(screen.getByRole('button', { name: /Approve…/ })).toHaveAttribute('title', expect.stringMatching(/press Override first/));
+    expect(screen.getByTestId('risk-block-banner')).toHaveTextContent(/limit: can be overridden/);
+    fireEvent.click(screen.getByRole('button', { name: /Review and override/ }));
+    const go = screen.getByRole('button', { name: 'Override and check again' });
+    expect(go).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /R018/ }));
+    await waitFor(() => expect(go).toBeEnabled());
+    fireEvent.click(go);
+    await waitFor(() => expect(body).toEqual({ rules: ['R018'], requestVersion: 2 }));
   });
 
   it('shows the live price with its distance from the entry, stop-loss and take-profit', async () => {

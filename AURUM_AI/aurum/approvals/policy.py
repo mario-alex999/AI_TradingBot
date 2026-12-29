@@ -58,6 +58,9 @@ class ReviewPolicy(_Strict):
     # remind the reviewers once when the price comes within this fraction of the stop distance of the entry while the
     # request is still open (0 = off)
     near_entry_alert_fraction: Decimal = Field(Decimal(0), ge=0, le=5)
+    # let a person who reviewed a Module 06 BLOCK made only of limit rules override it (the rules come back as warnings to
+    # acknowledge); data, broker, margin, market-open, quote, loss-limit and lock blocks are never overridable
+    allow_risk_override: bool = True
     require_comment_on_approve: bool = False
     rejection_reason_required: bool = True
     rejection_reasons: list[str] = Field(default_factory=lambda: ["trader_discretion", "other"])
