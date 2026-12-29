@@ -55,7 +55,7 @@ the gateway from `MARKET_DATA_BACKEND`.
 | Deal history | `GET .../history-deals/time/{from}/{to}` |
 | Order history (Module 09: did a limit order fill, expire or get cancelled) | `GET .../history-orders/time/{from}/{to}` |
 | Pending orders (listed; the read-only gateway never changes them) | `GET .../orders` |
-| Open positions' current stop loss and take profit (copied onto the account mirror on each deal sync) | `GET .../positions` |
+| Open positions' current stop loss and take profit (copied onto the account mirror on each deal sync, and on the same cadence while the PC collector mirrors the account) | `GET .../positions` |
 | Clock check | `GET .../server-time` |
 
 * **Times:** MetaApi documents its times as UTC, so this backend needs no broker time zone, and `MT5_SERVER_TIMEZONE`
@@ -173,6 +173,8 @@ covered by this backend.
 * a hung candle request is retried on a new connection, a limited number of times; when every try times out, that
   instrument's other timeframes are skipped, and an instrument whose last collection failed goes after the others, so
   it cannot block them;
+* while the PC collector mirrors the account, the open positions' stop and target are still read on the history
+  cadence, and the PC's next deal sync keeps them;
 * extra accounts: each mirrored on its own connection with its own token when one is given, one failing not stopping
   the others, and the settings helpers;
 * `diagnose` for this backend.

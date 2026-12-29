@@ -347,6 +347,36 @@ def test_broker_feed_stands_by_while_the_pc_collector_is_running(tmp_path):
     assert fake.requests == []                                     # candles fresh: MetaApi is not even contacted
 
 
+def test_while_the_pc_mirrors_the_account_the_feed_still_reads_open_position_stops(tmp_path):
+    """The PC's deals miss the stop of a position a limit order opened, and the PC cannot read open positions; Module 06
+    then blocked every trade as unbounded risk (R041). The feed copies the broker's stop and target on the history
+    cadence, and the PC's next deal sync keeps them."""
+    from aurum.account.db_models import TradeRecord
+    from aurum.account.recorder import AccountRecorder
+    s = settings_for(tmp_path)
+    eng = engine_from_settings(s)
+    init_database(eng)
+    entry = {"ticket": 7001, "order": 7000, "position_id": 555, "time": int(NOW.timestamp()) - 600, "type": 0, "entry": 0,
+             "volume": 0.1, "price": 2600.0, "sl": 0.0, "tp": 0.0, "symbol": "XAUUSDm", "profit": 0.0,
+             "commission": 0.0, "swap": 0.0, "fee": 0.0, "magic": 0, "comment": ""}
+    rec = AccountRecorder(eng)
+    rec.store_deals([entry], lambda x: datetime.fromtimestamp(x, timezone.utc), login=12345678)   # as the PC stores it
+    _pc_price(eng, 30)
+    fake = FakeMetaApi()
+    out = _feed(eng, s, fake).run()
+    assert out["standby"]["positionLevels"] == 1, out                           # no candles yet, so not plain standby
+    assert {r.url.path.rsplit("/", 1)[-1] for r in fake.requests} >= {"positions"}
+    with session_scope(eng) as ses:
+        t = ses.execute(select(TradeRecord).where(TradeRecord.position_id == 555)).scalar_one()
+        assert (t.stop_loss, t.take_profit) == (2590.0, 2650.0)
+    rec.store_deals([entry], lambda x: datetime.fromtimestamp(x, timezone.utc), login=12345678)   # the PC syncs again
+    with session_scope(eng) as ses:
+        t = ses.execute(select(TradeRecord).where(TradeRecord.position_id == 555)).scalar_one()
+        assert (t.stop_loss, t.take_profit) == (2590.0, 2650.0)                 # kept: its deals carry none
+    out = _feed(eng, s, fake, at=NOW + timedelta(minutes=1)).run()
+    assert "positionLevels" not in out and "positionLevels" not in out.get("standby", {})   # not due for 5 minutes
+
+
 def test_broker_feed_fills_in_only_overdue_candles_while_the_pc_sends_prices(tmp_path):
     s = settings_for(tmp_path)
     eng = engine_from_settings(s)
@@ -354,7 +384,7 @@ def test_broker_feed_fills_in_only_overdue_candles_while_the_pc_sends_prices(tmp
     _pc_price(eng, 20)                                             # PC prices flowing, but no candles stored at all
     fake = FakeMetaApi()
     out = _feed(eng, s, fake).run()
-    assert out["outcome"] == "updated" and out["standby"] == {"pcLastPriceSecondsAgo": 20}, out
+    assert out["outcome"] == "updated" and out["standby"] == {"pcLastPriceSecondsAgo": 20, "positionLevels": 0}, out
     assert out["ticks"] == 0 and "account" not in out              # prices and account left to the PC
     assert out["candles"]["collected"] and all(v["status"] == "success" for v in out["candles"]["collected"].values())
     with session_scope(eng) as ses:

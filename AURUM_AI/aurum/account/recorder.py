@@ -96,6 +96,17 @@ class AccountRecorder:
                 stored = s.execute(select(AccountDeal).where(AccountDeal.login == acct,
                                                              AccountDeal.position_id.in_(touched))).scalars().all()
                 legs = build_positions([_as_deal(r) for r in stored], _utc_from_seconds, self.canonical_map())
+                # An open position's stop and target read from the broker's open positions (store_position_levels) are
+                # kept when its deals carry none, so the next deal sync does not wipe them again.
+                kept = {r.id: (r.stop_loss, r.take_profit) for r in s.execute(select(TradeRecord).where(
+                    TradeRecord.login == acct, TradeRecord.position_id.in_(touched), TradeRecord.status == "open")).scalars()}
+                for leg in legs:
+                    old = kept.get(str(leg.get("id")))
+                    if leg.get("status") == "open" and old:
+                        if leg.get("stop_loss") is None:
+                            leg["stop_loss"] = old[0]
+                        if leg.get("take_profit") is None:
+                            leg["take_profit"] = old[1]
                 s.execute(delete(TradeRecord).where(TradeRecord.login == acct, TradeRecord.position_id.in_(touched)))
                 s.add_all(TradeRecord(**leg, login=acct) for leg in legs)
         return {"deals": len(rows), "positions": len(legs), "open": sum(p["status"] == "open" for p in legs),
@@ -177,6 +188,21 @@ class AccountRecorder:
                 p = by_id[int(r.position_id)]
                 r.stop_loss, r.take_profit = num(p.get("sl")) or None, num(p.get("tp")) or None
                 n += 1
+            # Module 09's own record of each position gets the broker's levels too. The PC collector (older code)
+            # rebuilds the mirror from deals every minute and drops the stop again; Module 06 then falls back to this.
+            try:
+                from decimal import Decimal
+                from aurum.approvals.db_models import ManagedPosition as M
+                now = datetime.now(timezone.utc)
+                for m in s.execute(select(M).where(M.account_login == str(acct),
+                                                   M.position_id.in_([str(k) for k in by_id]))).scalars():
+                    p = by_id[int(m.position_id)]
+                    sl, tp = num(p.get("sl")) or None, num(p.get("tp")) or None
+                    m.stop_loss = Decimal(str(sl)) if sl else None
+                    m.take_profit = Decimal(str(tp)) if tp else None
+                    m.source_updated_at = now
+            except Exception:  # noqa: BLE001 - Module 07/09 tables may not exist in a bare account database
+                log.debug("Managed positions not updated with broker levels", exc_info=True)
         return n
 
     def compact(self, now: datetime | None = None, raw_days: int = RAW_SNAPSHOT_DAYS) -> int:

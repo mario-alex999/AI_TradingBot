@@ -182,6 +182,9 @@ class BrokerFeed:
             # The PC is sending prices and mirroring the account: leave both to it, and fill in candles only if its
             # candle loop fell behind.
             out["standby"] = {"pcLastPriceSecondsAgo": round(pc_age)}
+            levels = self._main_position_levels(now)
+            if levels is not None:
+                out["standby"]["positionLevels"] = levels
             if not due:
                 extra = self._mirror_extra_accounts(now, started)
                 return {"outcome": "standby", "reason": "The PC collector is running.", **out["standby"],
@@ -214,6 +217,7 @@ class BrokerFeed:
                             gw, lookback_days=self.settings.metaapi_account_lookback_days, now=now, history=history)
                         if history:
                             self._mark_history(run_id, now, "success", None)
+                            self._mark_history(run_id, now, "success", None, "levels")   # the sync read them too
                     except (MT5Error, ValueError) as exc:
                         out["account"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
                         if history:
@@ -248,6 +252,31 @@ class BrokerFeed:
             out["outcome"] = "failed"
         return out
 
+
+    def _main_position_levels(self, now: datetime) -> int | str | None:
+        """While the PC mirrors the main account, its deals still lack the stop and target of a position that a limit
+        order opened, and the PC cannot read open positions (``ReadOnlyMT5`` blocks that). So on the history cadence
+        this reads the broker's open positions over MetaApi (read-only GET /positions) and copies their stop and target
+        onto the stored open positions; the deal sync then keeps them. Without this, Module 06 saw a position with no
+        stop and blocked every new trade (R041 OPEN_RISK_UNBOUNDED). None when not due."""
+        from aurum.account.recorder import AccountRecorder
+        if not self._history_due(now, "levels"):
+            return None
+        run_id = f"{self.FEED_PREFIX}{uuid.uuid4().hex[:31]}"
+        try:
+            with self.gateway_factory(self.settings) as gw:
+                login = getattr(getattr(gw, "report", None), "login", None)
+                if not login or not hasattr(gw, "open_positions"):
+                    self._mark_history(run_id, now, "skipped", "No account login or open-position read.", "levels")
+                    return "skipped"
+                n = AccountRecorder(self.engine).store_position_levels(gw.open_positions(), login)
+        except Exception as exc:  # noqa: BLE001 - the stored levels stay; the rest of the pass carries on
+            msg = f"{type(exc).__name__}: {exc}"[:300]
+            log.warning("Open position levels not read: %s", msg)
+            self._mark_history(run_id, now, "skipped", msg, "levels")
+            return "failed"
+        self._mark_history(run_id, now, "success", None, "levels")
+        return n
 
     def _mirror_extra_accounts(self, now: datetime, started: float) -> dict[str, Any]:
         """Mirrors each METAAPI_EXTRA_ACCOUNT_IDS account (read-only). Keys are the id's last 4 characters."""

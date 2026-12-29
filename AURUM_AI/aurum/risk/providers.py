@@ -131,10 +131,30 @@ class DatabaseRiskData:
                 rows = s.execute(select(T).where(T.status == "open", self._of(T.login, self._account()))).scalars().all()
         except Exception:  # noqa: BLE001
             return []
+        levels = self._broker_levels([r for r in rows if not r.stop_loss])
         return [Position(id=r.id, symbol=r.symbol, side=_side(r.side), volume=D(r.volume), open_price=D(r.open_price),
-                         stop_loss=D_or_none(r.stop_loss) or None, take_profit=D_or_none(r.take_profit) or None,
+                         stop_loss=D_or_none(r.stop_loss) or levels.get(r.position_id, (None, None))[0] or None,
+                         take_profit=D_or_none(r.take_profit) or levels.get(r.position_id, (None, None))[1] or None,
                          open_time=_utc(r.open_time), strategy=r.strategy, asset_class=classes.get(r.symbol, "unknown"))
                 for r in rows]
+
+    def _broker_levels(self, rows: list[Any]) -> dict[int, tuple[Any, Any]]:
+        """Stop and target of open positions whose mirrored deals carry none (a filled limit order's entry deal), from
+        Module 09's record of the position, which the hosted feed refreshes from the broker's open positions. A stop
+        the broker no longer has is cleared there, so a position without a stop still counts as unbounded."""
+        if not rows:
+            return {}
+        try:
+            from aurum.approvals.db_models import ManagedPosition as M
+            with self._session() as s:
+                found = s.execute(select(M.position_id, M.account_login, M.stop_loss, M.take_profit).where(
+                    M.position_id.in_([str(r.position_id) for r in rows]),
+                    M.status.in_(("OPEN", "PARTIALLY_CLOSED", "PENDING_CLOSE")))).all()
+        except Exception:  # noqa: BLE001
+            return {}
+        logins = {str(r.position_id): str(r.login) for r in rows}
+        return {int(pid): (D_or_none(sl), D_or_none(tp)) for pid, acct, sl, tp in found
+                if sl and (acct is None or logins.get(pid) == str(acct))}
 
     def closed_trades(self, since: datetime) -> list[ClosedTrade]:
         from aurum.account.db_models import TradeRecord as T

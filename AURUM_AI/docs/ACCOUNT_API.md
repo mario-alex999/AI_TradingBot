@@ -69,8 +69,10 @@ accounts and the bot's overall history* below); summary, risk and performance al
   With the MetaApi backend, each deal sync also reads the broker's open positions (`GET .../positions`, read-only)
   and copies their current stop and target onto the open positions of that account. This matters because the entry
   deal of a filled limit order carries no stop; without it Module 06 saw "a position without a usable stop" and
-  blocked every new idea (R041 `OPEN_RISK_UNBOUNDED`). A failed read leaves the stored levels as they were. With the
-  PC (MT5) backend, later modifications are not visible, because `ReadOnlyMT5` blocks position queries.
+  blocked every new idea (R041 `OPEN_RISK_UNBOUNDED`). A failed read leaves the stored levels as they were. While the PC (MT5) collector mirrors the
+  account, the hosted feed still does this read every `METAAPI_HISTORY_SYNC_SECONDS` (the PC cannot, because
+  `ReadOnlyMT5` blocks position queries), and a deal sync keeps a stored stop or target of an open position whose
+  deals carry none.
 - **Open risk** is reported only when every open position has a stop loss and a stored specification.
   Otherwise it is `null`, because a position without a stop has unbounded risk.
 - **Exposure**: volume × contract size × price when the profit currency is the account currency, or
