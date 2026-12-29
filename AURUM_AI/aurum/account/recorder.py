@@ -152,7 +152,32 @@ class AccountRecorder:
                    login: int | None = None) -> dict[str, int]:
         now = now or datetime.now(timezone.utc)
         start = self.sync_window_start(now, lookback_days, login)
-        return self.store_deals(gateway.deals(start, now + timedelta(days=1)), gateway.clock.to_utc, login)
+        out = self.store_deals(gateway.deals(start, now + timedelta(days=1)), gateway.clock.to_utc, login)
+        if hasattr(gateway, "open_positions"):
+            try:
+                out["levels"] = self.store_position_levels(gateway.open_positions(), login)
+            except Exception as exc:  # noqa: BLE001 - the deal values stay; Module 06 then sees what the deals said
+                log.warning("Open position levels not read", extra={"error": f"{type(exc).__name__}: {exc}"[:200]})
+        return out
+
+    def store_position_levels(self, positions: list[dict[str, Any]], login: int | None = None) -> int:
+        """Sets each open position's stop-loss and take-profit to what the broker holds now. The entry deal does not
+        always carry them (a filled limit order's deal from MetaApi has none), which made Module 06 see an open position
+        without a stop and block every new trade as unbounded risk (R041). A level the broker reports as 0 is stored as
+        none: then the position really has no stop. Positions the broker does not list are left as they are."""
+        acct = self._login(login) or 0
+        by_id = {int(p["position_id"]): p for p in positions if p.get("position_id")}
+        if not by_id:
+            return 0
+        n = 0
+        with session_scope(self.engine) as s:
+            rows = s.execute(select(TradeRecord).where(TradeRecord.login == acct, TradeRecord.status == "open",
+                                                       TradeRecord.position_id.in_(list(by_id)))).scalars().all()
+            for r in rows:
+                p = by_id[int(r.position_id)]
+                r.stop_loss, r.take_profit = num(p.get("sl")) or None, num(p.get("tp")) or None
+                n += 1
+        return n
 
     def compact(self, now: datetime | None = None, raw_days: int = RAW_SNAPSHOT_DAYS) -> int:
         """Keep every snapshot of the last ``raw_days``; older ones are thinned to the last snapshot of each UTC hour.

@@ -55,6 +55,7 @@ the gateway from `MARKET_DATA_BACKEND`.
 | Deal history | `GET .../history-deals/time/{from}/{to}` |
 | Order history (Module 09: did a limit order fill, expire or get cancelled) | `GET .../history-orders/time/{from}/{to}` |
 | Pending orders (listed; the read-only gateway never changes them) | `GET .../orders` |
+| Open positions' current stop loss and take profit (copied onto the account mirror on each deal sync) | `GET .../positions` |
 | Clock check | `GET .../server-time` |
 
 * **Times:** MetaApi documents its times as UTC, so this backend needs no broker time zone, and `MT5_SERVER_TIMEZONE`
@@ -162,8 +163,9 @@ covered by this backend.
 
 * the DEMO, REAL and CONTEST checks, undeployed and disconnected accounts, the investor-password option and a bad token;
 * that only GET requests are made, only to allowlisted paths, with the token never in a URL;
-* the mapping of specifications, ticks, candles (paging past 1,000) and the account, deals and orders into the MT5
-  shapes, including the account mirror built from them;
+* the mapping of specifications, ticks, candles (paging past 1,000) and the account, deals, orders and open positions'
+  stop and target into the MT5 shapes, including the account mirror built from them (`tests/test_account_api.py` checks
+  that the broker's stop and target replace a missing one on an open position, and a failed read changes nothing);
 * the cloud feed end to end on SQLite (no files written, candles only when due, a REAL account stores nothing), and
   that the worker runs it first;
 * quote and candle times that arrive an hour ahead are corrected, and correct times are left alone;
