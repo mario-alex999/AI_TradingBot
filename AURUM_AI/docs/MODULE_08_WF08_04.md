@@ -91,8 +91,8 @@ Who is notified and on which channels is Module 07's configuration, not WF08-04'
 2. Set `AURUM_DASHBOARD_URL` on the API so notifications carry a review link.
 3. `python -m aurum.cli orchestration setup-wf08-04 --n8n-workflow-id <id from the n8n workflow URL>` (safe to re-run).
    It registers the workflow, links it, adds and validates version 1.0.0, activates it and subscribes it to
-   `risk.assessment.completed`, `risk.assessment.requires_review` and `risk.assessment.blocked` (re-running it adds
-   the third subscription to an older install).
+   `risk.assessment.completed`, `risk.assessment.requires_review` and `risk.assessment.blocked` (an older install
+   gets the third subscription by itself when the API starts, or by re-running this command).
 4. Dry run once: trigger WF08-04 with input `{"dryRun": true}`.
 
 The Module 08 registration id is `wf08-04-approval-notification`, which this install creates. The id
