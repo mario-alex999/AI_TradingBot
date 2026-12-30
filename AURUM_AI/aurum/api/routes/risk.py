@@ -229,7 +229,9 @@ def _config_keys(changes: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for k, v in changes.items():
         key = _SNAKE.sub("_", k).lower()
-        if key in tables and isinstance(v, dict):
+        if key == "account_rules" and isinstance(v, dict):       # {login: {rule id: {enabled}}}: keep logins and rule ids
+            out[key] = {login: (dict(rules) if isinstance(rules, dict) else rules) for login, rules in v.items()}
+        elif key in tables and isinstance(v, dict):
             out[key] = {kk: (snake(vv) if key == "rules" else vv) for kk, vv in v.items()}
         elif isinstance(v, dict):
             out[key] = _config_keys(v)

@@ -20,7 +20,7 @@ from aurum.risk import ENGINE_VERSION
 from aurum.risk.account import AccountRisk, evaluate_account
 from aurum.risk.calculator import CalcError, InstrumentSpec, TradeMath, calculate, value_per_price_unit
 from aurum.risk.calendar import TradingCalendar
-from aurum.risk.config import RiskConfig
+from aurum.risk.config import ACCOUNT_SWITCHABLE, RiskConfig
 from aurum.risk.db_models import RiskAccountSnapshot, RiskAssessment, RiskPortfolioSnapshot, RiskRuleEvaluation
 from aurum.risk.models import (BLOCK, ERROR, HARD, PASS, REVIEW, WARNING, AssessmentContext, MarketState, RuleResult,
                                TradeProposal)
@@ -610,22 +610,27 @@ class RiskEngine:
             # A streak whose lock a person released no longer counts against the limit (as in assess); display only.
             acknowledged = bool(a.consecutive_losses) and streak_fingerprint(a.streak_trade_ids) in self.repo.acknowledged_streaks(s)
         overall = ("DATA_UNAVAILABLE" if not a.usable else "BLOCKED" if locks
-                   else self._limit_status(a, cfg, streak_acknowledged=acknowledged))
+                   else self._limit_status(a, cfg, streak_acknowledged=acknowledged, login=self._login_of(a)))
         return jsonable({"overall_status": overall, "config_version": version, "profile": meta.get("profile"),
                          "active_locks": len(locks), **self.account_view(a, cfg), "streak_acknowledged": acknowledged,
+                         "limits_off": sorted(r for r in ACCOUNT_SWITCHABLE if cfg.account_rule_off(r, self._login_of(a))),
                          "computed_at": now})
 
     @staticmethod
-    def _limit_status(a: AccountRisk, cfg: RiskConfig, streak_acknowledged: bool = False) -> str:
+    def _limit_status(a: AccountRisk, cfg: RiskConfig, streak_acknowledged: bool = False, login: int | None = None) -> str:
+        """Display status for the account card. Limits switched off for this account (account_rules) are not counted."""
         hits = []
-        for k, lim in (("day", cfg.max_daily_loss_pct), ("week", cfg.max_weekly_loss_pct), ("month", cfg.max_monthly_loss_pct)):
+        for k, lim, rid in (("day", cfg.max_daily_loss_pct, "R030"), ("week", cfg.max_weekly_loss_pct, "R031"),
+                            ("month", cfg.max_monthly_loss_pct, "R032")):
+            if cfg.account_rule_off(rid, login):
+                continue
             p = a.periods.get(k)
             if p is None or p.loss_pct is None:
                 return "DATA_UNAVAILABLE"
             hits.append(p.loss_pct / D(lim))
-        if a.drawdown_pct is not None:
+        if a.drawdown_pct is not None and not cfg.account_rule_off("R033", login):
             hits.append(a.drawdown_pct / D(cfg.max_drawdown_pct))
-        if not streak_acknowledged:
+        if not streak_acknowledged and not cfg.account_rule_off("R035", login):
             hits.append(D(a.consecutive_losses) / D(cfg.max_consecutive_losses))
         worst = max(hits) if hits else D(0)
         return "BLOCKED" if worst >= 1 else "WARNING" if worst >= D("0.75") else "WITHIN_LIMITS"

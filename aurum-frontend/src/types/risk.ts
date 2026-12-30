@@ -71,6 +71,8 @@ export interface RiskAccount {
   maxConsecutiveLosses: number;
   /** True when a person released this streak's lock; it then no longer counts against the limit. */
   streakAcknowledged?: boolean;
+  /** Loss-limit rules switched off for this account in the risk settings (account rules). */
+  limitsOff?: string[];
   streakTrades: StreakTrade[];
   recentResults: StreakTrade[];
   tradesToday: number;
@@ -320,6 +322,8 @@ export interface RiskConfig extends RiskLimits {
   tradingDay: { timezone: string; rollover: string };
   assessmentTtlMinutes: number;
   resetPolicy: Record<string, string>;
+  /** Loss-limit rules switched off for one MT5 login: { "492093735": { R035: { enabled: false } } }. */
+  accountRules?: Record<string, Record<string, { enabled: boolean }>>;
   [key: string]: unknown;
 }
 
@@ -345,7 +349,7 @@ export interface ConfigUpdate {
   baseVersion: number;
   reason: string;
   profile?: RiskProfile;
-  changes?: Partial<RiskLimits>;
+  changes?: Partial<RiskLimits> & { accountRules?: Record<string, Record<string, { enabled: boolean }>> };
   acknowledgeWeakening?: boolean;
 }
 

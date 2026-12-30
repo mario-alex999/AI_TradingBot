@@ -20,9 +20,9 @@ const BANNER: Record<RiskStatus, { icon: JSX.Element; className: string; text: s
 };
 
 const PERIODS = [
-  ['day', 'Daily loss'],
-  ['week', 'Weekly loss'],
-  ['month', 'Monthly loss'],
+  ['day', 'Daily loss', 'R030'],
+  ['week', 'Weekly loss', 'R031'],
+  ['month', 'Monthly loss', 'R032'],
 ] as const;
 
 /** Section A: account overview and overall status. Every figure comes from GET /risk/account. */
@@ -76,8 +76,8 @@ export function AccountOverview({ query }: { query: UseQueryResult<Sourced<RiskA
         <MetricCard
           label="Losing streak"
           value={`${formatInteger(a.consecutiveLosses)} / ${formatInteger(a.maxConsecutiveLosses)}`}
-          tone={a.consecutiveLosses >= a.maxConsecutiveLosses && !a.streakAcknowledged ? 'down' : 'flat'}
-          hint={a.streakAcknowledged ? 'Lock released: a further loss locks again' : undefined}
+          tone={a.consecutiveLosses >= a.maxConsecutiveLosses && !a.streakAcknowledged && !a.limitsOff?.includes('R035') ? 'down' : 'flat'}
+          hint={a.limitsOff?.includes('R035') ? 'Lock switched off for this account' : a.streakAcknowledged ? 'Lock released: a further loss locks again' : undefined}
           info="Consecutive losing closed trades. Breakeven trades neither count nor reset the streak."
         />
       </div>
@@ -89,8 +89,9 @@ export function AccountOverview({ query }: { query: UseQueryResult<Sourced<RiskA
           actions={<Badge tone={STATUS_TONE[a.overallStatus]}>{STATUS_LABEL[a.overallStatus]}</Badge>}
         />
         <CardBody className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
-          {PERIODS.map(([k, label]) => {
+          {PERIODS.map(([k, label, rule]) => {
             const p = a.periods[k];
+            const off = a.limitsOff?.includes(rule);
             return (
               <UsageBar
                 key={k}
@@ -98,7 +99,7 @@ export function AccountOverview({ query }: { query: UseQueryResult<Sourced<RiskA
                 value={p?.lossPct ?? null}
                 limit={p?.limitPct ?? null}
                 format={(v) => formatPercent(v)}
-                note={p?.startUncertain ? 'Period start uncertain: no snapshot near the boundary.' : p ? `Start ${money(p.startValue)}` : 'Not available'}
+                note={off ? 'Lock switched off for this account' : p?.startUncertain ? 'Period start uncertain: no snapshot near the boundary.' : p ? `Start ${money(p.startValue)}` : 'Not available'}
               />
             );
           })}

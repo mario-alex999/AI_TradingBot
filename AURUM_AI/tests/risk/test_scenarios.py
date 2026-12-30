@@ -431,3 +431,33 @@ def test_backup_prices_can_be_set_to_block(h):
 def test_allowing_backup_prices_again_counts_as_weakening():
     from aurum.risk.config import RiskConfig, weakened_fields
     assert "backup_quotes: block -> review" in weakened_fields(RiskConfig(backup_quotes="block"), RiskConfig())
+
+
+def _three_losses(h, amount=D(-100)):
+    for i in range(3):
+        t = NOW - timedelta(hours=3 - i)
+        h.data.closed.append(ClosedTrade(f"L{i}", "EURUSD", t - timedelta(minutes=30), t, amount))
+
+
+def test_29b_loss_limits_switched_off_for_one_account_only(h):
+    """account_rules turns R030/R035 off for one MT5 login (12345 in the harness): no block, no lock; other logins unchanged."""
+    with pytest.raises(Exception) as exc:
+        h.config(ack=False, account_rules={"12345": {"R035": {"enabled": False}, "R030": {"enabled": False}}})
+    assert "account_rules.12345.R035: disabled" in str(getattr(exc.value, "details", "")) or exc.value.code == "WEAKENING_NOT_ACKNOWLEDGED"
+    h.config(account_rules={"12345": {"R035": {"enabled": False}, "R030": {"enabled": False}}})
+    _three_losses(h)
+    r = h.assess(key="off")
+    assert "R035" not in ids(r, "rule_violations") and h.svc.locks(False)["active"] == []
+    acct = h.svc.account()
+    assert acct["overall_status"] != "BLOCKED" and acct["limits_off"] == ["R030", "R035"]
+    # Switched back on for 12345 and off only for another login: 12345 is protected again.
+    h.config(account_rules={"12345": {"R035": {"enabled": True}, "R030": {"enabled": True}}, "99999": {"R035": {"enabled": False}}})
+    assert "R035" in ids(h.assess(key="on"), "rule_violations")
+
+
+@pytest.mark.parametrize("bad", [{"12345": {"R060": {"enabled": False}}}, {"12345": {"R001": {"enabled": False}}},
+                                 {"abc": {"R035": {"enabled": False}}}, {"12345": {"R035": {"severity": "WARNING"}}}])
+def test_29c_account_rules_only_switch_loss_limits(h, bad):
+    with pytest.raises(Exception) as exc:
+        h.config(account_rules=bad)
+    assert getattr(exc.value, "code", "") == "INVALID_CONFIG"

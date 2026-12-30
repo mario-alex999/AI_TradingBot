@@ -74,6 +74,17 @@ Locks are rows in `risk_locks`, not memory, so they survive restarts. A configur
 Releasing a loss or drawdown lock records a person's decision. It does **not** raise the limit: while the limit is still
 reached, the rule keeps blocking.
 
+### Loss locks switched off for one account
+
+`account_rules` in the risk configuration turns a loss-limit rule off for a single MT5 login, so one person can keep trading
+a losing day while every other account keeps all its limits (asked for by the owner on 2026-12-30). Only R030 daily, R031
+weekly, R032 monthly loss, R033 drawdown and R035 consecutive losses can be switched (`config.ACCOUNT_SWITCHABLE`), and only
+with `{"enabled": false|true}`; any other rule or key is rejected. A switched-off rule is `skipped` for that account, so it
+neither blocks nor locks, and `GET /risk/account` leaves it out of `overallStatus` and lists it in `limitsOff`. Switching a
+rule off counts as weakening (`account_rules.<login>.<rule>: disabled`), so it needs the second confirmation and is kept in
+the version history with its reason. It never releases an active lock. The kill switch, manual locks and every data,
+market, margin and safety rule still apply. Dashboard: Risk > Settings > "Loss locks for one account" (admin key).
+
 ## Trading calendar
 Trading days run from 17:00 to 17:00 in America/New_York, following DST, so a day can be 23 or 25 hours long. Weeks
 are ISO weeks of trading days, and months are calendar months of trading days.
