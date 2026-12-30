@@ -90,10 +90,14 @@ All of these run on every pass; any failure is recorded on the request with its 
   symbol is fully tradable and accepts limit orders.
 * **Trade idea** - the Module 07 trade idea behind the approval is still active and has not expired.
 * **Quote** - the broker quote is younger than `EXECUTION_QUOTE_MAX_AGE_SECONDS` (older means the market is closed or the
-  feed is stale: wait).
+  feed is stale: wait). Some broker servers report quote times on their own clock (on 2026-12-29 one Exness demo server
+  was exactly 1 h ahead of UTC). A quote ahead of now by about a whole or half hour teaches the adapter that offset: it
+  is taken off quote times (the `quote` check says so) and added to the expiry sent with a limit order, because the same
+  server reads the expiry on its clock and refused a UTC one as already past (`TRADE_RETCODE_INVALID_EXPIRATION`).
 * **Price** - the stop-loss and take-profit have not already been passed (otherwise rejected), and the price is on the
   side of the entry where a limit order can rest: a BUY LIMIT below the ask, a SELL LIMIT above the bid, at least the
-  broker's stops level away. If the price is already through the entry, Module 09 enters **at market** when the price is
+  broker's stops level and at least one spread away (with less room the price can reach the entry while the order
+  travels, and the broker refuses it with `TRADE_RETCODE_INVALID_PRICE`; the request waits instead). If the price is already through the entry, Module 09 enters **at market** when the price is
   better than the entry by at least one spread and by at most `EXECUTION_MARKET_ENTRY_FRACTION` of the entry-to-stop
   distance (and the stop-loss and take-profit are still clear of it); otherwise the request **waits for the price to come
   back**. A market entry keeps the approved volume, so the money at risk can only be smaller than approved (the stop is
@@ -345,6 +349,8 @@ roles, human-only controls, cancel endpoint, no order endpoint, two administrato
 request per account, each admin approves only their own, an order goes only to its own account's connection, a
 disconnected account waits, positions compared per account, an idea update replaces every account's request, one-account
 set-up unchanged), the wait limit (one broker error after a 30-minute price wait does not expire the request; a broker
-problem lasting past the limit still does), `aurum-frontend/src/test/execution.test.tsx` (dashboard,
+problem lasting past the limit still does), the one-spread room before a limit order is sent,
+`tests/execution/test_metaapi_broker.py` also checks a broker clock ahead of UTC (quote corrected, expiry sent on the
+broker's clock), `aurum-frontend/src/test/execution.test.tsx` (dashboard,
 waiting order and Cancel limit order) and `aurum-frontend/src/test/approvals.test.tsx` (the approval dialog says it is a
 limit order).

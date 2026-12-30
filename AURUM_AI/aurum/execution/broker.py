@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Protocol
 from urllib.parse import quote as urlquote
@@ -257,6 +257,10 @@ def _details(details: Any) -> str:
     return "; ".join(p for p in parts if p)[:250]
 
 
+CLOCK_TOLERANCE = timedelta(minutes=2)     # a quote this far ahead of now is still just clock drift
+MAX_CLOCK_OFFSET = timedelta(hours=14)
+
+
 class MetaApiBroker:
     """MT5 DEMO account through MetaApi. Reads with GET; the only call that can change the account is :meth:`send`, one
     POST to ``/trade`` that is never retried. The token goes in the ``auth-token`` header only and is never logged."""
@@ -273,6 +277,11 @@ class MetaApiBroker:
         self._token, self.region, self.trade_timeout = token, region, trade_timeout
         self._transport = transport
         self._connected = False
+        # Some broker servers report quote times on the broker's own clock (seen on 2026-12-29: one Exness demo server's
+        # prices were exactly 1 h ahead of UTC). The same server then reads an order's expiry on that clock, so an expiry
+        # sent in UTC lands an hour early and is refused (TRADE_RETCODE_INVALID_EXPIRATION). Learnt from each quote: a
+        # time ahead of now by about a whole or half hour is taken off quote times and added to the expiry sent.
+        self.clock_offset = timedelta(0)
 
     @classmethod
     def from_settings(cls, settings: Any) -> MetaApiBroker:
@@ -345,7 +354,19 @@ class MetaApiBroker:
                        what=f"{broker_symbol} price")
         if not isinstance(p, dict) or p.get("bid") is None:
             return None
-        return Quote(bid=_d(p["bid"]), ask=_d(p.get("ask") or p["bid"]), at=_t(p.get("time")) or datetime.now(UTC))
+        now = datetime.now(UTC)
+        at = _t(p.get("time")) or now
+        self._learn_offset(at, now)
+        return Quote(bid=_d(p["bid"]), ask=_d(p.get("ask") or p["bid"]), at=at - self.clock_offset)
+
+    def _learn_offset(self, at: datetime, now: datetime) -> None:
+        ahead = at - self.clock_offset - now
+        if ahead <= CLOCK_TOLERANCE:
+            return
+        step = timedelta(minutes=30)
+        extra = step * round(ahead / step)
+        if extra >= step and self.clock_offset + extra <= MAX_CLOCK_OFFSET:
+            self.clock_offset += extra
 
     def positions(self) -> list[BrokerPosition]:
         rows = self._read("/positions", what="open positions") or []
@@ -416,7 +437,8 @@ class MetaApiBroker:
             body["openPrice"] = float(instruction.open_price)
             if instruction.expires_at is not None:
                 body["expiration"] = {"type": "ORDER_TIME_SPECIFIED",
-                                      "time": instruction.expires_at.astimezone(UTC).isoformat(timespec="milliseconds")
+                                      "time": (instruction.expires_at + self.clock_offset).astimezone(UTC)
+                                      .isoformat(timespec="milliseconds")
                                       .replace("+00:00", "Z")}
         if instruction.volume is not None:
             body["volume"] = float(instruction.volume)

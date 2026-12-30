@@ -728,3 +728,16 @@ def test_a_broker_problem_that_lasts_past_the_limit_still_expires(x):
     x.advance(minutes=6)
     x.svc.run_once()
     assert x.only()["status"] == ST.EXPIRED and x.broker.sent == []          # 11 minutes: expired as before
+
+
+def test_a_limit_order_needs_one_spread_of_room_before_it_is_sent(x):
+    """2026-12-28: a BUY LIMIT sent with 0.5 points of room was refused (TRADE_RETCODE_INVALID_PRICE): the price reached
+    the entry while the order travelled. With less than one spread of room the request waits instead."""
+    x.approved()                                                             # BUY entry 1.10010
+    x.broker.prices["EURUSD"] = (Decimal("1.10007"), Decimal("1.10017"))     # ask 0.7 pip above: spread is 1 pip
+    x.svc.run_once()
+    row = x.only()
+    assert row["status"] == ST.WAITING and x.broker.sent == []
+    x.broker.prices["EURUSD"] = (Decimal("1.10050"), Decimal("1.10060"))
+    x.svc.run_once()
+    assert x.only()["status"] == ST.PLACED and x.actions() == ["BUY_LIMIT"]
