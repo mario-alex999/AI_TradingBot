@@ -179,6 +179,9 @@ class ModuleGateway:
         self._http.close()
 
 
+RUN_STATUSES_OK = (None, "ok", "no_setup")
+
+
 def _age_hours(ts: Any, now: datetime) -> float | None:
     try:
         t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
@@ -216,7 +219,8 @@ def evaluate(module_id: str, d: dict[str, Any], now: datetime) -> tuple[str, str
     if module_id == "module_05":
         if not d.get("schemaReady"):
             return DEGRADED, "Decision engine schema not ready."
-        errors = [r.get("symbol") for r in d.get("recentRuns") or [] if r.get("status") not in (None, "ok")]
+        # "no_setup" is a normal scan result (no tradeable setup found), not an error; only "failed" and unknown statuses are.
+        errors = [r.get("symbol") for r in d.get("recentRuns") or [] if r.get("status") not in RUN_STATUSES_OK]
         return (DEGRADED, f"Recent runs with errors: {errors}.") if errors else (HEALTHY, "Decision engine ready; recent runs ok.")
     if module_id == "module_06":
         deps = d.get("dependencies") or {}
