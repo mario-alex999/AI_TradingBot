@@ -240,3 +240,12 @@ def test_event_status_column_fits_every_status_the_router_writes():
     width = OrchEvent.__table__.c.status.type.length
     for status in ("routed", "no_subscribers", "delivered", "partial", "failed"):
         assert len(status) <= width, status
+
+
+# ---- module gateway health ----------------------------------------------------------------------------------------------
+def test_module_05_no_setup_runs_are_healthy_but_failed_runs_degrade():
+    from aurum.orchestration.gateway import DEGRADED, HEALTHY, evaluate
+    runs = [{"symbol": "XAUUSD", "status": "no_setup"}, {"symbol": "US30", "status": "ok"}]
+    assert evaluate("module_05", {"schemaReady": True, "recentRuns": runs}, NOW)[0] == HEALTHY
+    status, detail = evaluate("module_05", {"schemaReady": True, "recentRuns": runs + [{"symbol": "EURUSD", "status": "failed"}]}, NOW)
+    assert status == DEGRADED and "EURUSD" in detail and "XAUUSD" not in detail

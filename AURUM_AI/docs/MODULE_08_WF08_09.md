@@ -32,7 +32,7 @@ Every result carries the time of the service's last successful update or run whe
 | AURUM API (FastAPI) | The API answering the check request itself (the request goes through the public address) |
 | Database | `SELECT 1`, timed; slower than `database_slow_ms` is `DEGRADED`, no answer is `OFFLINE` |
 | MT5 data service | The time of the last stored complete candle and account snapshot (`STALE` past `market_data_stale_minutes` / `account_stale_minutes` while the market is open; `OFFLINE` if no market data was ever stored) |
-| Modules 01–07 | Each module's own health endpoint, through Module 08's module gateway at `AURUM_INTERNAL_BASE_URL` |
+| Modules 01–07 | Each module's own health endpoint, through Module 08's module gateway at `AURUM_INTERNAL_BASE_URL`. Module 05 is degraded only by decision runs that failed; a run that found no setup (`no_setup`) is a normal result and counts as healthy |
 | Module 09 | `NOT_DEPLOYED` while `EXECUTION_MODE=off`; otherwise its `/execution/health` (degraded on unknown outcomes, critical discrepancies or an empty allow list) (optional) |
 | AI provider | Whether Module 05's optional AI review is switched on and its API key is set; no paid call is made (optional) |
 
@@ -111,6 +111,7 @@ offline and degraded services are told apart and alerted once, then recovery is 
 missing credentials are their own status; an unreachable internal address on a serverless host is explained; each
 service is checked once per run and the run's own checks are evaluated; dry run and the off switch; the worker's health
 interval holds when every tick is a fresh process; installation with its schedule; the HTTP routes and who may check.
+`tests/orchestration/test_m08_units.py`: Module 05 runs with no setup are healthy, failed runs degrade it.
 
 The workflow file `n8n/workflows/aurum_wf08_09_health_watchdog.json` is checked by
 `tests/orchestration/test_workflow_files.py`.
