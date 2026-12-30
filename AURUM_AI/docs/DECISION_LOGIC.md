@@ -31,8 +31,19 @@ timeframes are usable. Timeframes do not need to be unanimous.
 
 ## Gates
 
-`data_quality`, `event_risk`, `market_open`, `spread_volatility`, `risk_reward`, `structure_conflict`, `account_risk`,
-`duplication`, `cot`. A failed gate blocks approval. Warnings stay visible on the candidate.
+`data_quality`, `event_risk`, `market_open`, `spread_volatility`, `risk_reward`, `structure_conflict`,
+`timeframe_agreement`, `account_risk`, `duplication`, `cot`. A failed gate blocks approval. Warnings stay visible on the
+candidate.
+
+`timeframe_agreement` is the top-down check before any signal (`gates.timeframe_agreement`, on by default). The external
+structure of every timeframe from D1 down to the idea's own timeframe must point the idea's way: D1, H4 and H1 for an H1
+idea, and M15 as well for an M15 idea. A ranging, unknown or opposing timeframe blocks it, and the gate's evidence lists
+each timeframe's bias. Set `enabled: false` to switch it off, or change `timeframes`. It blocks most reversal setups,
+which by nature trade against a higher timeframe.
+
+`spread_volatility` fails when the stop is closer than `gates.min_stop_spread_multiple` spreads (default 6, before
+30 Dec 2026 it was 3). In the replay of 168 filled ideas from 16 Nov to 30 Dec 2026, the 60 ideas with stops under six
+spreads lost 52R of the 62R total once the spread was charged; the others were near break-even.
 
 `data_quality` fails on an unexpected candle gap inside its lookback (`quality_lookback_candles`). A candle missing at the
 FX daily rollover (`rollover_quiet` in `config/instruments.yaml`, 17:00–17:30 New York) is normal broker behaviour and

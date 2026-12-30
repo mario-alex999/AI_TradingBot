@@ -302,14 +302,16 @@ class DecisionService:
         tf = self.cfg.outcomes["candle_timeframe"]
         frames: dict[str, Any] = {}
         counts: dict[str, int] = {}
-        for row in self.repo.unresolved():
+        rows = self.repo.unresolved()
+        specs = self._specs() if rows and self.cfg.outcomes["charge_spread"] else (lambda _s: None)
+        for row in rows:
             symbol = row["symbol"]
             if symbol not in frames:
                 frames[symbol] = self.technical.candles.load_candles(symbol, tf)
             df = frames[symbol]
             after = df[df["ts_utc"] >= row["as_of"]]
             o = label(row["direction"], row["entry_low"], row["entry_high"], row["stop_loss"], row["take_profit"], row["expires_at"], after,
-                      self.cfg.outcomes["max_hold_candles"])
+                      self.cfg.outcomes["max_hold_candles"], spread_price=_spread_at(df, row["as_of"], specs(symbol)))
             self.repo.save_outcome(row["candidate_uid"], touched=o.touched, filled=o.filled, result=o.result, r_multiple=o.r_multiple,
                                    mfe_r=o.mfe_r, mae_r=o.mae_r, resolved_at=o.resolved_at, filled_at=o.filled_at,
                                    exit_price=o.exit_price)
@@ -565,3 +567,12 @@ def _day(value: Any) -> datetime:
     if isinstance(value, date):
         return datetime(value.year, value.month, value.day, tzinfo=timezone.utc)
     return _day(date.fromisoformat(str(value)))
+
+
+def _spread_at(df: Any, as_of: datetime, spec: dict[str, Any] | None) -> float | None:
+    """Median spread, in price, of the candles closed before ``as_of`` (the spread of the time, not today's)."""
+    point = (spec or {}).get("point")
+    if not point or "spread" not in getattr(df, "columns", ()):
+        return None
+    median = SpreadSource(None)._read(df, as_of).get("median_spread_points")
+    return None if median is None else float(median) * float(point)

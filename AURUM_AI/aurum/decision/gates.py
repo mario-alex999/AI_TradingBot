@@ -165,6 +165,29 @@ def structure_conflict(ctx: DecisionContext, c: Candidate, cfg: DecisionConfig, 
     return GateResult("structure_conflict", WARN if opposed or unknown else PASS, evidence, limit)
 
 
+def timeframe_agreement(ctx: DecisionContext, c: Candidate, cfg: DecisionConfig, active: Iterable[Any]) -> GateResult:
+    """Top-down check before any signal: the external structure of every timeframe from the highest down to the idea's own
+    (D1, H4, H1, then M15 for an M15 idea) must point the idea's way. Ranging, unknown or opposing frames block it."""
+    g = cfg.gates["timeframe_agreement"]
+    frames = list(g["timeframes"])
+    checked = frames[:frames.index(c.timeframe) + 1] if c.timeframe in frames else frames
+    want = BIAS[c.direction]
+    biases = {}
+    for tf in checked:
+        a = ctx.analyses.get(tf)
+        external = (a.structure if a is not None and getattr(a, "status", "ok") == "ok" else {}).get("external")
+        biases[tf] = getattr(external, "bias", None) or "unknown"
+    disagree = [tf for tf, b in biases.items() if b != want]
+    evidence = {"direction": want, "timeframes": biases, "disagreeing": disagree}
+    limit = {"enabled": g["enabled"], "timeframes": checked}
+    if not g["enabled"]:
+        return GateResult("timeframe_agreement", PASS, {**evidence, "reason": "Check switched off."}, limit)
+    if disagree:
+        reason = ", ".join(f"{tf} {biases[tf]}" for tf in disagree)
+        return GateResult("timeframe_agreement", FAIL, {**evidence, "reason": f"Not every timeframe is {want}: {reason}."}, limit)
+    return GateResult("timeframe_agreement", PASS, {**evidence, "reason": f"{', '.join(checked)} are all {want}."}, limit)
+
+
 def account_risk(ctx: DecisionContext, c: Candidate, cfg: DecisionConfig, active: Iterable[Any]) -> GateResult:
     a = ctx.account
     limits = a.get("limits") or {}
@@ -212,7 +235,7 @@ def cot(ctx: DecisionContext, c: Candidate, cfg: DecisionConfig, active: Iterabl
     return GateResult("cot", PASS, evidence)
 
 
-GATES = (data_quality, event_risk, market_open, spread_volatility, risk_reward_gate, structure_conflict, account_risk,
+GATES = (data_quality, event_risk, market_open, spread_volatility, risk_reward_gate, structure_conflict, timeframe_agreement, account_risk,
          duplication, cot)
 
 

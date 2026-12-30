@@ -22,6 +22,12 @@ gates:
   # Reward-to-risk after spread to the first target. 3.0 = at least 1:3 (nyx, 2026-12-30); targets are then picked at
   # 3R or further. Module 07's approval policy (intake.min_risk_reward) checks the same floor again.
   min_rr: 3.0
+  # Stop at least this many spreads from the entry (was 3; stops under 6 spreads lost most of the R in Nov-Dec 2026).
+  min_stop_spread_multiple: 6.0
+  # Top-down check before any signal: D1 down to the idea's own timeframe must all point the idea's way.
+  timeframe_agreement:
+    enabled: true
+    timeframes: [D1, H4, H1, M15]
   # Pairs that move together count as one exposure in the account-risk and duplication checks.
   correlation_groups:
     - [EURUSD, GBPUSD]
