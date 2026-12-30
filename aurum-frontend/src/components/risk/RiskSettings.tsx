@@ -51,7 +51,7 @@ function AccountLossLocks({ rules, onSave, allowed, gateReason, saving }: {
   rules: AccountRules; onSave: (next: AccountRules, reason: string) => void; allowed: boolean; gateReason?: string; saving: boolean;
 }) {
   const scope = useAuthStore((s) => s.user?.accountScope);
-  const [login, setLogin] = useState(scope && scope.length === 1 ? scope[0] : '');
+  const [login, setLogin] = useState<string>(scope?.length === 1 ? (scope[0] ?? '') : '');
   const [reason, setReason] = useState('');
   const current = rules[login] ?? {};
   const [off, setOff] = useState<Record<string, boolean>>({});
@@ -62,7 +62,7 @@ function AccountLossLocks({ rules, onSave, allowed, gateReason, saving }: {
   }, [currentKey]);
   const dirty = ACCOUNT_RULES.some((r) => off[r.id] !== (current[r.id]?.enabled === false));
   const validLogin = /^\d+$/.test(login);
-  const accounts = Object.keys(rules).filter((k) => Object.values(rules[k]).some((v) => v.enabled === false));
+  const accounts = Object.keys(rules).filter((k) => Object.values(rules[k] ?? {}).some((v) => v.enabled === false));
   return (
     <Card>
       <CardHeader
@@ -73,7 +73,7 @@ function AccountLossLocks({ rules, onSave, allowed, gateReason, saving }: {
         {accounts.length > 0 && (
           <p className="text-xs text-warn">
             Switched off now:{' '}
-            {accounts.map((a) => `${a} (${ACCOUNT_RULES.filter((r) => rules[a][r.id]?.enabled === false).map((r) => r.label.toLowerCase()).join(', ')})`).join('; ')}
+            {accounts.map((a) => `${a} (${ACCOUNT_RULES.filter((r) => rules[a]?.[r.id]?.enabled === false).map((r) => r.label.toLowerCase()).join(', ')})`).join('; ')}
           </p>
         )}
         <label className="flex max-w-xs flex-col gap-1 text-xs text-ink-muted">
