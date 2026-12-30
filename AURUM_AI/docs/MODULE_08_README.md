@@ -46,7 +46,10 @@ its approval policy `intake` before it opens a request, and WF08-04 reports a fi
 ([module07/APPROVAL_STATE_MACHINE.md](module07/APPROVAL_STATE_MACHINE.md)).
 The Trade Learning Agent
 ([TRADE_LEARNING_AGENT.md](TRADE_LEARNING_AGENT.md)) also runs inside the backend, as the worker's `learning` step
-(every 5 minutes, reads closed trades only); no n8n workflow was added for it. All ten Module 08 workflows, WF08-01 to WF08-10, are built (see the
+(every 5 minutes, reads closed trades only); no n8n workflow was added for it. Trade-idea posts to a Telegram channel
+(chart with the position box, [module08/SIGNAL_POSTS.md](module08/SIGNAL_POSTS.md)) happen inside WF08-04's `notify`
+step; they are read-only and no n8n workflow was added for them. Posting to a WhatsApp group is built but not switched
+on (the Green-API route can get the number banned), and Meta's official WhatsApp Groups API is not built. All ten Module 08 workflows, WF08-01 to WF08-10, are built (see the
 table below).
 
 ## Built workflows
@@ -56,7 +59,7 @@ table below).
 | WF08-01 Market Monitoring Scheduler | `n8n/workflows/aurum_wf08_01_market_monitoring.json` (Docker), `aurum_wf08_01_market_monitoring.cloud.json` (n8n Cloud) | `python -m aurum.cli orchestration setup-wf08-01 --n8n-workflow-id <id>` | [MODULE_08_WF08_01.md](MODULE_08_WF08_01.md) |
 | WF08-02 Market Analysis Orchestrator | `n8n/workflows/aurum_wf08_02_market_analysis.json` | `python -m aurum.cli orchestration setup-wf08-02 --n8n-workflow-id <id>` | [MODULE_08_WF08_02.md](MODULE_08_WF08_02.md) |
 | WF08-03 Trade Opportunity Processor | `n8n/workflows/aurum_wf08_03_trade_opportunity.json` | `python -m aurum.cli orchestration setup-wf08-03 --n8n-workflow-id <id>` | [MODULE_08_WF08_03.md](MODULE_08_WF08_03.md) |
-| WF08-04 Human Approval Notification | `n8n/workflows/aurum_wf08_04_approval_notification.json` | `python -m aurum.cli orchestration setup-wf08-04 --n8n-workflow-id <id>` | [MODULE_08_WF08_04.md](MODULE_08_WF08_04.md) |
+| WF08-04 Human Approval Notification (also posts each idea to the Telegram channel when set up) | `n8n/workflows/aurum_wf08_04_approval_notification.json` | `python -m aurum.cli orchestration setup-wf08-04 --n8n-workflow-id <id>` | [MODULE_08_WF08_04.md](MODULE_08_WF08_04.md), [module08/SIGNAL_POSTS.md](module08/SIGNAL_POSTS.md) |
 | WF08-05 Approval Response Handler | `n8n/workflows/aurum_wf08_05_approval_response.json` | `python -m aurum.cli orchestration setup-wf08-05 --n8n-workflow-id <id>` | [MODULE_08_WF08_05.md](MODULE_08_WF08_05.md) |
 | WF08-06 Approved Trade Handoff | `n8n/workflows/aurum_wf08_06_trade_handoff.json` | `python -m aurum.cli orchestration setup-wf08-06 --n8n-workflow-id <id>` | [MODULE_08_WF08_06.md](MODULE_08_WF08_06.md) |
 | WF08-07 Trade Monitoring Orchestrator | `n8n/workflows/aurum_wf08_07_trade_monitoring.json` | `python -m aurum.cli orchestration setup-wf08-07 --n8n-workflow-id <id>` | [MODULE_08_WF08_07.md](MODULE_08_WF08_07.md) |

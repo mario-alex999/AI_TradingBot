@@ -48,6 +48,10 @@ risk.assessment.completed / .requires_review / .blocked (Module 06, for a WF08-0
 * **Approval policy limits.** Module 07 opens a request only for ideas that pass its policy `intake` (score strictly
   above 60, reward-to-risk at least 1:3, at most 5 new ideas a day; APPROVAL_STATE_MACHINE.md). An idea it filters is
   reported as `skipped` with the reason ("Not sent: ..."), not as a failure, and nobody is notified.
+* **Telegram channel post.** With `TELEGRAM_SIGNALS_ENABLED=true` and `TELEGRAM_SIGNALS_CHAT_ID` set, `notify` also
+  posts the idea once to that channel, as a chart with the Long/Short position box (entry, SL, TP) and a caption
+  ([module08/SIGNAL_POSTS.md](module08/SIGNAL_POSTS.md)). The post is read-only, and a failed post never undoes the
+  request; the result is under `signalPosts` in the `notify` response.
 * **Notified once.** An idea that already has a Module 07 request is skipped, so repeated or overlapping runs cannot
   notify twice. Module 07's own intake check also refuses duplicates.
 * **One assessment per request.** Module 07 runs its own Module 06 check when it opens the request. Module 06 allows
@@ -83,6 +87,7 @@ Environment:
 | Variable | Meaning |
 |---|---|
 | `AURUM_DASHBOARD_URL` | Public address of the dashboard, used for the review link. When it is not set the notification has no link (`reviewUrl` is empty) and the health check reports `dashboard_url: false`; the run still proceeds. |
+| `TELEGRAM_SIGNALS_ENABLED`, `TELEGRAM_SIGNALS_CHAT_ID` | Post each notified idea, with a chart, to this Telegram channel ([module08/SIGNAL_POSTS.md](module08/SIGNAL_POSTS.md)). Off by default. |
 
 Who is notified and on which channels is Module 07's configuration, not WF08-04's.
 
@@ -109,7 +114,8 @@ The Module 08 registration id is `wf08-04-approval-notification`, which this ins
 notify opens exactly one request, releases WF08-03's assessment before Module 07's own one, and returns the complete
 notification; dry run, the off switch and a Module 07
 refusal; installation with all three subscriptions and one execution per WF08-03 run; the HTTP routes and who may notify;
-and the queries on an empty database. `tests/approvals/test_integration_module06.py` checks the release against the
+and the queries on an empty database. `tests/orchestration/test_signal_posts.py` covers the Telegram channel post
+(once per idea, a failed post leaves the request open). `tests/approvals/test_integration_module06.py` checks the release against the
 real Module 06: with it the request is PASS/REVIEW, also without `supersedes` and at a later revalidation; a live
 assessment of the idea that is not a screening still makes R047 block the request.
 

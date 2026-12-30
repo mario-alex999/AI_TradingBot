@@ -666,6 +666,22 @@ def build_router(state: AppState, svc: Callable[[], Any]) -> APIRouter:
         return run(response, lambda: notifier().notify(idea_id, dry_run=bool(b.get("dry_run")),
                                                         execution_id=str(b["execution_id"]) if b.get("execution_id") else None), cid)
 
+    # ---- trade-idea posts (docs/module08/SIGNAL_POSTS.md): read-only broadcast of WF08-04's ideas with a chart ----------
+    @r.get("/signal-posts/status")
+    def sp_status(response: Response, who: Principal = View) -> Any:
+        return run(response, lambda: notifier().signal_posts_status())
+
+    @r.post("/signal-posts/test")
+    def sp_test(response: Response, body: dict[str, Any] = Body(default={}), who: Principal = Manage) -> Any:
+        """Posts one idea to the switched-on destinations, marked TEST. Signed-in people only; opens no approval request."""
+        idea = str(snake(body or {}).get("idea_id") or "").strip()[:64] or None
+        return run(response, lambda: notifier().signal_posts_test(idea))
+
+    @r.get("/signal-posts/whatsapp-groups")
+    def sp_groups(response: Response, who: Principal = Manage) -> Any:
+        """Groups the linked WhatsApp number is in (to find WHATSAPP_GROUP_ID). Signed-in people only."""
+        return run(response, lambda: notifier().whatsapp_groups())
+
     # ---- WF08-05 approval responses (Module 07 decides and verifies; this records the outcome) ----------------------------
     def responder() -> Any:
         from aurum.orchestration.approval_responses import ApprovalResponseHandler
