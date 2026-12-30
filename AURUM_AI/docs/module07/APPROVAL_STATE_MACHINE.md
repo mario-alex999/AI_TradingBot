@@ -137,13 +137,24 @@ checked by the worker's Module 05 sync and by WF08-04 before anything is stored 
 |---|---|---|
 | `intake.min_score` | 60 | The idea's Module 05 final score (0-100, an evidence score, not a probability of profit) must be **strictly above** it |
 | `intake.min_risk_reward` | 3 | Reward-to-risk to the first target at least 1:3 (0 = off) |
+| `intake.min_stop_room_fraction` | 0.5 | When the idea arrives, the current price (ask for a BUY, bid for a SELL) must still be at least half the stop distance (entry zone mid-point to stop-loss) away from the stop-loss (0 = off). An idea already past its entry and next to the stop, or past the stop, is held back (`TOO_CLOSE_TO_STOP`). Without a fresh price (`review.market_data_max_age_seconds`) it is not held back |
 | `intake.max_ideas_per_day` | 5 | New ideas a day across all symbols (0 = no limit). An idea sent to several accounts counts once |
 | `intake.day_timezone` | UTC | Where that day starts |
 
 A filtered idea is not stored, nobody is notified, and the reason is audited once per reason
 (`idea.filtered_at_intake`). It is checked again later, so an idea whose score rises, or that is still live on the next
-day, can still pass. When several ideas qualify at the same time the worker takes the highest scores first. Change the
+day, or whose price moves back away from the stop, can still pass. When several ideas qualify at the same time the worker takes the highest scores first. Change the
 values in **Settings > Notifications > Which trade ideas reach you** (a new audited policy version).
+
+Why `min_stop_room_fraction` (30 Dec 2026): a SELL XAUUSD request opened at 14:22 UTC with the bid already above its
+stop-loss and was closed six minutes later, so the person got a notification with nothing left to approve. Replay of
+all 321 Module 05 ideas from 15 Nov to 30 Dec 2026 (price at detection from the last complete M5 candle, average spread
+added to the ask, 8 h forward, stop and target in the same candle counted as the stop): of the 25 ideas with less than
+half the stop distance left, 18 reached the stop first (16 within the hour) and 1 the target. Module 07 closes a
+request as soon as the price reaches its stop, so those 18 could never have been approved. (Module 05's outcome tracker,
+which ignores that and waits for price to return to the entry, filled 11 of the 25 at +0.88R on average after spread,
+but -0.56R for the 5 with 25-50% left; those later fills are not trades AURUM could have taken.) The 273 ideas whose
+price had not reached the entry yet are unaffected. Small sample; the value can be changed in Settings.
 
 `intake.min_risk_reward` is also approval check 9b: a request whose own entry, stop-loss and take-profit give less than
 that reward-to-risk is refused at approval. It is a Module 07 policy check, not a Module 06 rule, so neither a risk
