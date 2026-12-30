@@ -344,10 +344,14 @@ def test_29_consecutive_losses_lock_and_release(h):
     assert r["decision"] == "BLOCK" and "R035" in ids(r, "rule_violations")
     lock = h.svc.locks(False)["active"][0]
     assert lock["rule_id"] == "R035" and lock["expires_at"] is None       # manual release by default
+    assert h.svc.account()["overall_status"] == "BLOCKED"
     h.svc.release_lock(lock["lock_id"], {"reason": "reviewed the three losses"}, "risk-officer", None)
+    acct = h.svc.account()                                                # the dashboard card agrees with assess
+    assert acct["overall_status"] != "BLOCKED" and acct["streak_acknowledged"] is True
     assert "R035" not in ids(h.assess(key="after-release"), "rule_violations")
     h.data.closed.append(ClosedTrade("L3", "EURUSD", NOW - timedelta(minutes=20), NOW - timedelta(minutes=5), D(-50)))
     assert "R035" in ids(h.assess(key="fourth-loss"), "rule_violations")
+    assert h.svc.account()["overall_status"] == "BLOCKED" and h.svc.account()["streak_acknowledged"] is False
 
 
 def test_30_unauthorised_settings_change_needs_reason_and_acknowledgement(h):

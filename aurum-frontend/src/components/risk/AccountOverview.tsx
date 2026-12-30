@@ -76,7 +76,8 @@ export function AccountOverview({ query }: { query: UseQueryResult<Sourced<RiskA
         <MetricCard
           label="Losing streak"
           value={`${formatInteger(a.consecutiveLosses)} / ${formatInteger(a.maxConsecutiveLosses)}`}
-          tone={a.consecutiveLosses >= a.maxConsecutiveLosses ? 'down' : 'flat'}
+          tone={a.consecutiveLosses >= a.maxConsecutiveLosses && !a.streakAcknowledged ? 'down' : 'flat'}
+          hint={a.streakAcknowledged ? 'Lock released: a further loss locks again' : undefined}
           info="Consecutive losing closed trades. Breakeven trades neither count nor reset the streak."
         />
       </div>
