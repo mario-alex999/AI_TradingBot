@@ -65,7 +65,8 @@ describe('Settings > Notifications > Approval timing', () => {
     fireEvent.click(await screen.findByRole('switch', { name: /Keep requests open until the setup expires/ }));
     fireEvent.click(screen.getByRole('switch', { name: /Redo the risk check/ }));
     fireEvent.click(screen.getByRole('switch', { name: /Remind me when price nears/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    // Idea limits has its own Save button; the timing one is the one the switches enabled
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).find((b) => !(b as HTMLButtonElement).disabled)!);
     await waitFor(() => expect(sent).not.toBeNull());
     const body = sent as unknown as { policy: typeof policy.policy & Record<string, Record<string, unknown>>; expectedVersion: number; reason: string };
     expect(body.expectedVersion).toBe(1);
@@ -80,5 +81,30 @@ describe('Settings > Notifications > Approval timing', () => {
     renderWithProviders(<SettingsPage />, { route: '/settings?tab=notifications', mock: false, user: clinton });
     expect(await screen.findByText(/486472520/)).toBeInTheDocument();
     expect(screen.queryByText('Approval timing')).not.toBeInTheDocument();
+  });
+});
+
+describe('Settings > Notifications > Telegram channel posts', () => {
+  const admin = { ...clinton, username: 'admin', permissions: ['approvals:view', 'orchestration:manage'], accountScope: null };
+  const chan = { telegram: { enabled: true, configured: true, chat: '-1005601245693' }, whatsapp: { enabled: false, provider: 'green-api', configured: false } };
+
+  it('sends a test post to the channel', async () => {
+    let posted = false;
+    mockApi({
+      'GET /telegram/link': status(true),
+      'GET /orchestration/signal-posts/status': chan,
+      'POST /orchestration/signal-posts/test': () => { posted = true; return { status: 200, data: { status: 'sent', telegram: { status: 'sent', withChart: true, messageId: 4 } } }; },
+    });
+    renderWithProviders(<SettingsPage />, { route: '/settings?tab=notifications', mock: false, user: admin });
+    expect(await screen.findByText('channel -1005601245693')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send test post' }));
+    await waitFor(() => expect(posted).toBe(true));
+  });
+
+  it('is hidden from people who cannot manage workflows', async () => {
+    mockApi({ 'GET /telegram/link': status(true) });
+    renderWithProviders(<SettingsPage />, { route: '/settings?tab=notifications', mock: false, user: clinton });
+    expect(await screen.findByText('Telegram')).toBeInTheDocument();
+    expect(screen.queryByText('Telegram channel posts')).not.toBeInTheDocument();
   });
 });

@@ -12,6 +12,10 @@ Each tick (default every 10 s):
 Step ``signal_outcomes`` (every 5 minutes): Module 05's outcome labelling - whether each AI signal reached its entry
 and then its target or stop, from stored M5 candles. Hypothetical results for the AI Signals page; nothing is traded.
 
+Step ``signal_posts`` (each pass, only with TELEGRAM_SIGNALS_ENABLED): replies under each idea posted to the Telegram
+channel once Module 05's outcome labels say its entry was reached or it ended (TP, SL, expiry), and the weekly scorecard
+on Sunday from 18:00 UTC (aurum/orchestration/signal_posts.py). Read-only broadcast; nothing is approved or traded.
+
 Step ``history_merge`` (hourly, and as soon as yesterday is not merged yet): the end-of-day merge of every MT5
 account's closed trades into the bot's overall trade history (aurum/account/history.py). It re-merges the last three
 finished days so trades synced late are included. Reads stored rows only; MT5 is never contacted.
@@ -86,6 +90,8 @@ class Worker:
             steps.insert(0, ("approval_expiry", self._approval_expiry))      # before the bridge, so its events go out now
         if self._outcomes_due():
             steps.append(("signal_outcomes", self._signal_outcomes))        # what each AI signal did in the market
+        if getattr(self.svc.settings, "telegram_signals_enabled", False):
+            steps.append(("signal_posts", self._signal_posts))              # after outcomes: replies under channel posts
         if self._history_merge_due():
             steps.append(("history_merge", self._history_merge))           # each account's day -> the bot's history
         st = self.svc.settings
@@ -142,6 +148,12 @@ class Worker:
         target or the stop? Hypothetical (AURUM places no trades); read from stored M5 candles."""
         from aurum.decision.service import DecisionService
         return DecisionService(self.svc.settings, self.svc.repo.engine).update_outcomes()
+
+    def _signal_posts(self) -> dict[str, Any]:
+        """Replies under each idea posted to the Telegram channel (entry reached, TP / SL hit, expired) from Module 05's
+        outcome labels, and the Sunday scorecard (docs/module08/SIGNAL_POSTS.md). Read-only on every module."""
+        from aurum.orchestration.signal_posts import SignalFollowups
+        return SignalFollowups(self.svc.settings, self.svc.repo.engine).run()
 
     def _history(self) -> Any:
         from aurum.account.history import BotHistory

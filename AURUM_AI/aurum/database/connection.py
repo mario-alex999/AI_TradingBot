@@ -145,6 +145,7 @@ def init_database(engine: Engine) -> list[str]:
         import aurum.auth.db_models  # noqa: F401 - registers users, sessions and service tokens
         import aurum.approvals.db_models  # noqa: F401 - registers Module 07 tables on the shared Base
         import aurum.orchestration.db_models  # noqa: F401 - registers Module 08 tables on the shared Base
+        import aurum.orchestration.signal_post_models  # noqa: F401 - registers the channel posts table
         import aurum.mt5link.db_models  # noqa: F401 - registers per-person MT5 account links
         import aurum.execution.db_models  # noqa: F401 - registers Module 09 tables on the shared Base
         import aurum.monitoring.db_models  # noqa: F401 - registers Module 10 tables on the shared Base

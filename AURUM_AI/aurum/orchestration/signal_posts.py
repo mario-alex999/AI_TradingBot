@@ -57,6 +57,37 @@ def _when(v: Any) -> str:
     return t.strftime("%d %b %H:%M UTC")
 
 
+def pip_size(symbol: str, ref: float | None) -> tuple[float, str]:
+    """Pip size and unit: FX 0.0001 (JPY pairs 0.01), gold 0.1, indices 1 point."""
+    sym = str(symbol or "").upper()
+    if sym.endswith("JPY"):
+        return 0.01, "pips"
+    if sym.startswith("XAU"):
+        return 0.1, "pips"
+    if ref is not None and abs(float(ref)) >= 500:
+        return 1.0, "pts"
+    return 0.0001, "pips"
+
+
+def distance(m: dict[str, Any], level: Any) -> str:
+    """`` (18.0 pips)`` from the entry to a level; empty when either is missing."""
+    ref = m.get("entry")
+    if ref is None or level is None:
+        return ""
+    size, unit = pip_size(m.get("symbol", ""), ref)
+    return f" ({abs(float(level) - float(ref)) / size:,.1f} {unit})"
+
+
+ZONES = {"order_block": "order block", "fair_value_gap": "fair value gap", "fvg": "fair value gap",
+         "premium_discount_ote": "OTE zone", "breaker": "breaker block", "range_edge": "range edge",
+         "liquidity_sweep": "sweep zone", "choch": "CHoCH zone", "bos": "BOS zone"}
+
+
+def zone_name(template: Any) -> str:
+    t = str(template or "").lower()
+    return next((v for k, v in ZONES.items() if k in t), "entry zone")
+
+
 def caption(m: dict[str, Any], style: str = "telegram") -> str:
     """Caption for one idea, from WF08-04's notification message. ``telegram`` = HTML, ``whatsapp`` = *bold* / _italic_."""
     tg = style == "telegram"
@@ -77,8 +108,12 @@ def caption(m: dict[str, Any], style: str = "telegram") -> str:
     head = [f"{'🟢' if side == 'BUY' else '🔴'} {b(title)} · {esc(m.get('timeframe'))}",
             f"Strategy: {esc(m.get('strategy') or '-')}", "", f"{b('Entry:')} {price(ref, ref)}"]
     if zone[0] is not None and zone[1] is not None and zone[0] != zone[1]:
-        head.append(f"Entry zone: {price(zone[0], ref)} - {price(zone[1], ref)}")
-    head += [f"{b('Stop loss:')} {price(m.get('stop_loss'), ref)}", f"{b('Take profit:')} {price(m.get('take_profit'), ref)}"]
+        head.append(f"Entry zone ({zone_name(m.get('template') or m.get('strategy'))}): "
+                    f"{price(min(zone), ref)} - {price(max(zone), ref)}")
+    head += [f"{b('Stop loss:')} {price(m.get('stop_loss'), ref)}{distance(m, m.get('stop_loss'))}",
+             f"{b('Take profit:')} {price(m.get('take_profit'), ref)}{distance(m, m.get('take_profit'))}"]
+    if m.get("take_profit2") is not None:
+        head.append(f"{b('Take profit 2:')} {price(m.get('take_profit2'), ref)}{distance(m, m.get('take_profit2'))}")
     rr = m.get("risk_reward")
     if rr:
         head.append(f"Risk-reward: 1 : {float(rr):.2f}")
@@ -98,7 +133,8 @@ def caption(m: dict[str, Any], style: str = "telegram") -> str:
 # ---- chart ------------------------------------------------------------------------------------------------------------------
 BG, GRID, TEXT, MUTED = (19, 23, 34), (42, 46, 57), (217, 220, 228), (130, 136, 150)
 UP, DOWN = (38, 166, 154), (239, 83, 80)
-TP_FILL, SL_FILL = (38, 166, 154, 70), (239, 83, 80, 70)
+TP_FILL, SL_FILL, TP2_FILL = (38, 166, 154, 70), (239, 83, 80, 70), (38, 166, 154, 32)
+ZONE_FILL, ZONE_LINE = (66, 133, 244, 45), (66, 133, 244)
 ENTRY = (200, 205, 215)
 
 
@@ -128,8 +164,12 @@ def render_chart(m: dict[str, Any], candles: Sequence[dict[str, Any]], *, width:
     n_slots = max(len(bars), 20) + BOX_BARS + 3
     slot = (plot_r - left) / n_slots
 
-    lo = min([sl, tp, entry] + [float(c["low"]) for c in bars])
-    hi = max([sl, tp, entry] + [float(c["high"]) for c in bars])
+    tp2 = float(m["take_profit2"]) if m.get("take_profit2") is not None else None
+    zone = [float(z) for z in (m.get("entry_zone") or []) if z is not None]
+    zone = [min(zone), max(zone)] if len(zone) == 2 and zone[0] != zone[1] else None
+    extra = ([tp2] if tp2 is not None else []) + (zone or [])
+    lo = min([sl, tp, entry] + extra + [float(c["low"]) for c in bars])
+    hi = max([sl, tp, entry] + extra + [float(c["high"]) for c in bars])
     pad = (hi - lo) * 0.08 or abs(entry) * 0.001 or 1.0
     lo, hi = lo - pad, hi + pad
 
@@ -137,7 +177,7 @@ def render_chart(m: dict[str, Any], candles: Sequence[dict[str, Any]], *, width:
         return top + (hi - p) / (hi - lo) * (plot_b - top)
 
     # grid and price axis
-    tags_y = [y(entry), y(sl), y(tp)]
+    tags_y = [y(entry), y(sl), y(tp)] + ([y(tp2)] if tp2 is not None else [])
     for i in range(7):
         p = lo + (hi - lo) * i / 6
         yy = y(p)
@@ -158,6 +198,11 @@ def render_chart(m: dict[str, Any], candles: Sequence[dict[str, Any]], *, width:
     # position box (Long / Short Position tool)
     x0 = left + slot * (len(bars) + 0.5)
     x1 = min(x0 + slot * BOX_BARS, plot_r - 4)
+    if zone:  # the order block / FVG the entry sits in, shaded across the last candles and into the box
+        zx0 = left + slot * max(len(bars) - 30, 0)
+        o.rectangle([zx0, y(zone[1]), x1, y(zone[0])], fill=ZONE_FILL, outline=ZONE_LINE + (200,))
+    if tp2 is not None:
+        o.rectangle([x0, min(y(tp), y(tp2)), x1, max(y(tp), y(tp2))], fill=TP2_FILL)
     o.rectangle([x0, min(y(entry), y(tp)), x1, max(y(entry), y(tp))], fill=TP_FILL, outline=UP + (255,))
     o.rectangle([x0, min(y(entry), y(sl)), x1, max(y(entry), y(sl))], fill=SL_FILL, outline=DOWN + (255,))
     img = Image.alpha_composite(img, over)
@@ -178,6 +223,11 @@ def render_chart(m: dict[str, Any], candles: Sequence[dict[str, Any]], *, width:
         d.rectangle([plot_r + 2, yy - 11, width - 4, yy + 11], fill=col)
         d.text((plot_r + 8, yy - 9), price(p, entry), fill=(255, 255, 255), font=f_s)
 
+    if zone:
+        zx0 = left + slot * max(len(bars) - 30, 0)
+        d.text((zx0 + 6, y(zone[1]) - 20), zone_name(m.get("template") or m.get("strategy")).upper(), fill=ZONE_LINE, font=f_s)
+    if tp2 is not None:
+        tag(tp2, "TP2", UP)
     tag(tp, "TP", UP)
     tag(sl, "SL", DOWN)
     tag(entry, "ENTRY", (90, 98, 115))
@@ -313,21 +363,44 @@ class TelegramChannel:
                                      headers={"Content-Type": ctype, "User-Agent": "aurum-signals"})
         return self._call("sendPhoto", req, 30)
 
-    def send_text(self, text: str) -> dict[str, Any]:
+    def send_text(self, text: str, reply_to: str | int | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = {"chat_id": self.chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+        if reply_to:   # threads under the idea's post; still sent if that post was deleted
+            payload["reply_parameters"] = {"message_id": int(reply_to), "allow_sending_without_reply": True}
         req = urllib.request.Request(f"{TELEGRAM_API}/bot{self.token}/sendMessage", method="POST",
-                                     data=json.dumps({"chat_id": self.chat, "text": text, "parse_mode": "HTML",
-                                                      "disable_web_page_preview": True}).encode(),
+                                     data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json", "User-Agent": "aurum-signals"})
         return self._call("sendMessage", req, 20)
 
 
+class _Store:
+    """Mixin for SignalPoster: the signal_posts table (migration 0024)."""
+
+    engine: Any
+    telegram: TelegramChannel
+
+    def _record(self, kind: str, ref: str, message_id: Any) -> None:
+        from sqlalchemy import select
+
+        from aurum.database.connection import session_scope
+        from aurum.orchestration.signal_post_models import SignalPost
+        with session_scope(self.engine) as s:
+            row = s.execute(select(SignalPost).where(SignalPost.kind == kind, SignalPost.ref == ref,
+                                                     SignalPost.destination == "telegram")).scalar_one_or_none()
+            if row is None:
+                s.add(SignalPost(kind=kind, ref=ref, destination="telegram", chat_id=str(self.telegram.chat),
+                                 message_id=str(message_id) if message_id is not None else None,
+                                 posted_at=datetime.now(timezone.utc)))
+
+
 # ---- the poster -------------------------------------------------------------------------------------------------------------
-class SignalPoster:
+class SignalPoster(_Store):
     """Posts one WF08-04 idea to every switched-on destination. Never raises: the result says what happened per destination."""
 
     def __init__(self, settings: Any, candles: Callable[[str, str], Sequence[dict[str, Any]]] | None = None,
-                 telegram: TelegramChannel | None = None, whatsapp: GreenApi | None = None):
+                 telegram: TelegramChannel | None = None, whatsapp: GreenApi | None = None, engine: Any = None):
         self.settings = settings
+        self.engine = engine            # with it, idea posts are stored for follow-up replies and the weekly scorecard
         self._candles = candles
         self.telegram = telegram or TelegramChannel(settings)
         self.whatsapp = whatsapp or GreenApi(settings)
@@ -356,7 +429,8 @@ class SignalPoster:
         except Exception as exc:  # noqa: BLE001 - no chart: the text still goes out
             return None, f"{type(exc).__name__}: {exc}"[:200]
 
-    def post(self, message: dict[str, Any]) -> dict[str, Any]:
+    def post(self, message: dict[str, Any], record: bool = True) -> dict[str, Any]:
+        """``record``: store the Telegram post (needs ``message['idea_id']`` and an engine) so outcomes reply under it."""
         out: dict[str, Any] = {}
         tg_on, wa_on = self.telegram.enabled, self._wa_enabled()
         if not tg_on and not wa_on:
@@ -379,7 +453,13 @@ class SignalPoster:
                 text = caption(message, "whatsapp")
                 out["whatsapp"] = _twice(lambda: self.whatsapp.send_image(group, png, text, name) if png is not None
                                          else self.whatsapp.send_text(group, text), png is not None, "idMessage")
-        states = {v["status"] for v in out.values()}
+        tg = out.get("telegram") or {}
+        if record and self.engine is not None and tg.get("status") == "sent" and message.get("idea_id"):
+            try:
+                self._record("idea", str(message["idea_id"]), tg.get("message_id"))
+            except Exception as exc:  # noqa: BLE001 - posted but not stored: no follow-ups for this one
+                out["record_error"] = f"{type(exc).__name__}: {exc}"[:200]
+        states = {v["status"] for k, v in out.items() if isinstance(v, dict) and "status" in v}
         out["status"] = "sent" if states == {"sent"} else "partial" if "sent" in states else "failed"
         if chart_err:
             out["chart_error"] = chart_err
@@ -396,3 +476,174 @@ def _twice(send: Callable[[], dict[str, Any]], with_chart: bool, id_key: str) ->
         except Exception as exc:  # noqa: BLE001
             last = f"{type(exc).__name__}: {exc}"[:300]
     return {"status": "failed", "reason": last}
+
+
+# ---- stored posts: follow-up replies and the weekly scorecard ----------------------------------------------------------------
+FINAL = ("tp", "sl", "expired", "ambiguous")
+SCORECARD_WEEKDAY, SCORECARD_HOUR = 6, 18          # Sunday from 18:00 UTC, before the FX market reopens
+
+
+def _utc(t: datetime) -> datetime:
+    return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
+
+
+def _r(v: Any) -> str:
+    return f"{float(v):+.2f}R" if v is not None else ""
+
+
+def followup_text(symbol: str, side: str, outcome: dict[str, Any], entry_new: bool, result_new: bool) -> str | None:
+    """Reply under an idea's post: entry reached, and/or how it ended. ``None`` when there is nothing new to say."""
+    head = f"{html.escape(side)} {html.escape(symbol)}"
+    lines = []
+    if entry_new:
+        when = _when(outcome.get("filled_at")) if outcome.get("filled_at") else "now"
+        lines.append(f"🎯 <b>{head}: entry reached</b> · {when}")
+    if result_new:
+        res, r = outcome.get("result"), outcome.get("r_multiple")
+        px = f" at {price(outcome['exit_price'])}" if outcome.get("exit_price") is not None else ""
+        if res == "tp":
+            lines.append(f"✅ <b>{head}: take profit hit</b>{px} · {_r(r)}")
+        elif res == "sl":
+            lines.append(f"❌ <b>{head}: stop loss hit</b>{px} · {_r(r)}")
+        elif res == "expired":
+            lines.append(f"⌛ <b>{head}: closed at expiry</b>{px} · {_r(r)}" if outcome.get("filled")
+                         else f"⌛ <b>{head}: expired</b> · entry never reached, no trade")
+        elif res == "ambiguous":
+            lines.append(f"⚠️ <b>{head}: take profit and stop loss in the same candle</b> · result unclear")
+    return "\n".join(lines) if lines else None
+
+
+def scorecard_text(week: str, rows: list[dict[str, Any]]) -> str:
+    """Weekly summary of the ideas posted that week (hypothetical outcomes, as the follow-ups report them)."""
+    n = len(rows)
+    tp = sum(1 for r in rows if r["result"] == "tp")
+    sl = sum(1 for r in rows if r["result"] == "sl")
+    exp = sum(1 for r in rows if r["result"] == "expired" and not r["filled"])
+    closed_exp = sum(1 for r in rows if r["result"] == "expired" and r["filled"])
+    open_ = sum(1 for r in rows if r["result"] not in FINAL)
+    unclear = sum(1 for r in rows if r["result"] == "ambiguous")
+    total_r = sum(float(r["r_multiple"]) for r in rows if r["filled"] and r["result"] in ("tp", "sl", "expired")
+                  and r["r_multiple"] is not None)
+    decided = tp + sl
+    lines = [f"📊 <b>AURUM weekly scorecard</b> · {html.escape(week)}", "",
+             f"Ideas posted: {n}"]
+    if n:
+        lines += [f"✅ Take profit: {tp}", f"❌ Stop loss: {sl}"]
+        if closed_exp:
+            lines.append(f"⌛ Closed at expiry: {closed_exp}")
+        lines.append(f"⏸ Expired, entry never reached: {exp}")
+        if unclear:
+            lines.append(f"⚠️ Unclear (TP and SL in one candle): {unclear}")
+        if open_:
+            lines.append(f"🔄 Still open: {open_}")
+        lines += ["", f"Win rate: {tp / decided * 100:.0f}% of {decided} decided" if decided else "Win rate: no trade decided yet",
+                  f"Total: <b>{total_r:+.2f}R</b>"]
+        best = sorted((r for r in rows if r["r_multiple"] is not None and r["filled"]), key=lambda r: -float(r["r_multiple"]))
+        if best:
+            b0 = best[0]
+            lines.append(f"Best: {html.escape(_side(b0['direction']))} {html.escape(b0['symbol'])} {_r(b0['r_multiple'])}")
+    else:
+        lines.append("No ideas met the bar this week.")
+    lines += ["", "<i>Hypothetical results from stored prices (entry, stop and target as posted, spread included). "
+                  "Demo signals, not financial advice.</i>"]
+    return "\n".join(lines)
+
+
+class SignalFollowups(_Store):
+    """Worker step ``signal_posts``: replies under each posted idea when Module 05's outcome labelling says the entry was
+    reached or the idea ended, and posts the weekly scorecard. Reads Module 05's ``candidate_outcomes`` only."""
+
+    def __init__(self, settings: Any, engine: Any, telegram: TelegramChannel | None = None,
+                 now: Callable[[], datetime] | None = None):
+        self.settings, self.engine = settings, engine
+        self.telegram = telegram or TelegramChannel(settings)
+        self._now = now or (lambda: datetime.now(timezone.utc))
+
+    def enabled(self) -> bool:
+        return self.telegram.enabled and self.telegram.configured()
+
+    def run(self, limit: int = 50) -> dict[str, Any]:
+        if not self.enabled():
+            return {"skipped": "Telegram channel posts are off."}
+        out = self.followups(limit)
+        sc = self.scorecard()
+        if sc:
+            out["scorecard"] = sc
+        return out
+
+    def followups(self, limit: int = 20) -> dict[str, Any]:
+        from sqlalchemy import select
+
+        from aurum.database.connection import session_scope
+        from aurum.decision.db_models import CandidateOutcome, TradeCandidate
+        from aurum.orchestration.signal_post_models import SignalPost
+        with session_scope(self.engine) as s:
+            rows = s.execute(select(SignalPost.id, SignalPost.message_id, SignalPost.entry_posted_at, TradeCandidate.symbol,
+                                    TradeCandidate.direction, CandidateOutcome.filled, CandidateOutcome.filled_at,
+                                    CandidateOutcome.result, CandidateOutcome.r_multiple, CandidateOutcome.exit_price)
+                             .select_from(SignalPost)
+                             .join(TradeCandidate, TradeCandidate.candidate_uid == SignalPost.ref)
+                             .join(CandidateOutcome, CandidateOutcome.candidate_uid == SignalPost.ref)
+                             .where(SignalPost.kind == "idea", SignalPost.destination == "telegram",
+                                    SignalPost.result_posted_at.is_(None))
+                             .order_by(SignalPost.id).limit(limit)).all()
+        sent = failed = 0
+        for pid, mid, entry_at, symbol, direction, filled, filled_at, result, r_mult, exit_px in rows:
+            o = {"filled": filled, "filled_at": filled_at, "result": result, "r_multiple": r_mult, "exit_price": exit_px}
+            entry_new = bool(filled) and entry_at is None
+            result_new = result in FINAL
+            text = followup_text(symbol, _side(direction), o, entry_new, result_new)
+            if text is None:
+                continue
+            try:
+                self.telegram.send_text(text, reply_to=mid)
+            except Exception:  # noqa: BLE001 - tried again on the next pass
+                failed += 1
+                continue
+            sent += 1
+            now = self._now()
+            with session_scope(self.engine) as s:
+                row = s.get(SignalPost, pid)
+                if entry_new:
+                    row.entry_posted_at = now
+                if result_new:
+                    row.result, row.result_posted_at = result, now
+        return {"replies_sent": sent, "replies_failed": failed}
+
+    def scorecard(self) -> dict[str, Any] | None:
+        """Once a week (Sunday from 18:00 UTC): the ideas posted in the 7 days before, and how each ended."""
+        from datetime import timedelta
+
+        from sqlalchemy import select
+
+        from aurum.database.connection import session_scope
+        from aurum.decision.db_models import CandidateOutcome, TradeCandidate
+        from aurum.orchestration.signal_post_models import SignalPost
+        now = _utc(self._now())
+        if now.weekday() != SCORECARD_WEEKDAY or now.hour < SCORECARD_HOUR:
+            return None
+        y, w, _ = now.isocalendar()
+        week = f"{y}-W{w:02d}"
+        with session_scope(self.engine) as s:
+            done = s.execute(select(SignalPost.id).where(SignalPost.kind == "scorecard", SignalPost.ref == week,
+                                                         SignalPost.destination == "telegram")).first()
+            if done:
+                return None
+            rows = [dict(r._mapping) for r in s.execute(
+                select(TradeCandidate.symbol, TradeCandidate.direction, CandidateOutcome.filled, CandidateOutcome.result,
+                       CandidateOutcome.r_multiple)
+                .select_from(SignalPost)
+                .join(TradeCandidate, TradeCandidate.candidate_uid == SignalPost.ref)
+                .outerjoin(CandidateOutcome, CandidateOutcome.candidate_uid == SignalPost.ref)
+                .where(SignalPost.kind == "idea", SignalPost.destination == "telegram",
+                       SignalPost.posted_at >= now - timedelta(days=7)))]
+        for r in rows:
+            r["filled"] = bool(r["filled"])
+            r["result"] = r["result"] or "open"
+        start = (now - timedelta(days=6)).strftime("%d %b")
+        try:
+            res = self.telegram.send_text(scorecard_text(f"{start} - {now.strftime('%d %b %Y')}", rows))
+        except Exception as exc:  # noqa: BLE001 - tried again on the next pass
+            return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+        self._record("scorecard", week, res.get("message_id"))
+        return {"status": "sent", "week": week, "ideas": len(rows)}
