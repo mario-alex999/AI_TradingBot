@@ -72,8 +72,9 @@ class ApprovalNotifier:
     """Stateless over the database: safe to call from any API worker. ``svc`` is the OrchestrationService."""
 
     def __init__(self, svc: Any, approvals: Callable[[], Any] | None = None, risk: Callable[[], Any] | None = None,
-                 deliver: Callable[[Any], dict[str, int]] | None = None):
+                 deliver: Callable[[Any], dict[str, int]] | None = None, poster: Any = None):
         self.svc = svc
+        self._poster = poster
         self.engine = svc.repo.engine
         self._approvals_factory, self._risk_factory, self._deliver = approvals, risk, deliver
         self._approvals: Any = None
@@ -271,8 +272,9 @@ class ApprovalNotifier:
         delivered = self._send(approvals)
         message = self._message(approvals, approval_id, candidate)
         deliveries = self._deliveries(approval_id)
+        posts = self._post_idea(message)
         return {**base, "status": "notified", "approval_id": approval_id, "risk_decision": message.get("risk_decision"),
-                "notification": message, "deliveries": deliveries, "delivered_now": delivered,
+                "notification": message, "deliveries": deliveries, "delivered_now": delivered, "signal_posts": posts,
                 "review_url": message.get("review_url"), "waiting_for": "Module 07 approval decision",
                 "reason": f"Approval request opened; {sum(deliveries.get('in_app', {}).values())} in-app notification(s), "
                           f"external channels: {_external(deliveries)}.",
@@ -287,6 +289,56 @@ class ApprovalNotifier:
             return Worker(approvals, self.svc.settings).deliver_notifications()
         except Exception as exc:  # noqa: BLE001 - delivery problems never undo the request; they are reported
             return {"error": f"{type(exc).__name__}: {exc}"[:200]}        # type: ignore[dict-item]
+
+    def poster(self) -> Any:
+        if self._poster is None:
+            from aurum.api.market_queries import MarketQueries
+            from aurum.orchestration.signal_posts import SignalPoster
+            mq = MarketQueries(self.engine)
+            self._poster = SignalPoster(self.svc.settings, candles=lambda sym, tf: mq.candles(sym, tf, limit=120))
+        return self._poster
+
+    def _post_idea(self, message: dict[str, Any]) -> dict[str, Any]:
+        """One read-only post with a chart to the Telegram channel / WhatsApp group (docs/module08/SIGNAL_POSTS.md).
+        Runs once per idea: only here, after Module 07 opened the idea's first request. A failure never undoes the
+        request; it is reported."""
+        try:
+            return self.poster().post(message)
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"[:200]}
+
+    def signal_posts_status(self) -> dict[str, Any]:
+        return self.poster().status()
+
+    def whatsapp_groups(self) -> dict[str, Any]:
+        """Groups the linked WhatsApp number is in, to find WHATSAPP_GROUP_ID. People only."""
+        from aurum.orchestration.signal_posts import SignalPostError
+        w = self.poster().whatsapp
+        if not w.configured():
+            return {"groups": [], "reason": "Set WHATSAPP_INSTANCE_ID and WHATSAPP_API_TOKEN first."}
+        try:
+            return {"groups": w.groups()}
+        except (SignalPostError, OSError, ValueError) as exc:
+            return {"groups": [], "reason": str(exc)[:200]}
+
+    def signal_posts_test(self, idea_id: str | None = None) -> dict[str, Any]:
+        """Posts one idea (the newest, or ``idea_id``) to the switched-on destinations, marked TEST. People only; opens no request."""
+        from aurum.database.connection import session_scope
+        from aurum.decision.db_models import TradeCandidate
+        from aurum.decision.repository import to_dict
+        with session_scope(self.engine) as s:
+            q = select(TradeCandidate)
+            q = q.where(TradeCandidate.candidate_uid == idea_id) if idea_id else q.order_by(TradeCandidate.created_at.desc())
+            row = s.execute(q.limit(1)).scalar_one_or_none()
+            c = to_dict(row) if row is not None else None
+        if c is None:
+            return {"status": "skipped", "reason": "No trade idea found to post."}
+        message = {"symbol": c["symbol"], "direction": c["direction"], "timeframe": c["timeframe"],
+                   "strategy": f"TEST POST - {c['template']}", "entry_zone": [c["entry_low"], c["entry_high"]],
+                   "entry": round((c["entry_low"] + c["entry_high"]) / 2, 6), "stop_loss": c["stop_loss"],
+                   "take_profit": c["take_profit"], "risk_reward": c["risk_reward"], "evidence_grade": c["grade"],
+                   "evidence_score": c["confidence"], "expires_at": _iso(c["expires_at"])}
+        return {"idea_id": c["candidate_uid"], **self._post_idea(message)}
 
     def _deliveries(self, approval_id: str) -> dict[str, dict[str, int]]:
         """Delivery status per channel for this request's notifications."""

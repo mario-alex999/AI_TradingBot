@@ -43,6 +43,9 @@ prompted for. **There is no password environment variable, by design.**
 | `TELEGRAM_WEBHOOK_SECRET` | empty | Secret. Turns on per-person Approve / Reject buttons; Telegram must send it with every update or the webhook refuses it ([TELEGRAM.md](TELEGRAM.md)) |
 | `TELEGRAM_WEBHOOK_URL` | empty | Webhook address registered with Telegram; empty = `AURUM_INTERNAL_BASE_URL` + `/telegram/webhook` |
 | `TELEGRAM_LINK_CODE_MINUTES` | `10` | How long a one-time link code works (2-60) |
+| `TELEGRAM_SIGNALS_ENABLED` | `false` | `true` posts each idea WF08-04 sends for approval, once, with a chart, to `TELEGRAM_SIGNALS_CHAT_ID` (read-only, no buttons; [../module08/SIGNAL_POSTS.md](../module08/SIGNAL_POSTS.md)) |
+| `TELEGRAM_SIGNALS_CHAT_ID` | empty | The channel: `@channelname` or `-100…` id. The `TELEGRAM_BOT_TOKEN` bot must be an admin with "Post messages" |
+| `WHATSAPP_ENABLED`, `WHATSAPP_API_URL`, `WHATSAPP_MEDIA_URL`, `WHATSAPP_INSTANCE_ID`, `WHATSAPP_API_TOKEN`, `WHATSAPP_GROUP_ID` | off / empty | Same post to a WhatsApp group through Green-API. Built, not in use: the linked number can be banned ([../module08/SIGNAL_POSTS.md](../module08/SIGNAL_POSTS.md)). The token is a secret |
 
 If a channel is enabled in the policy but not configured, deliveries are recorded as `not_configured`, never as sent.
 
