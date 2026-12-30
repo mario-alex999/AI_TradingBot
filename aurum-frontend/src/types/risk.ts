@@ -45,6 +45,8 @@ export interface StreakTrade {
 
 export interface RiskAccount {
   overallStatus: RiskStatus;
+  /** The MT5 account these figures cover (a person limited to accounts sees their own). */
+  accountLogin?: number | null;
   configVersion: number;
   profile: RiskProfile;
   activeLocks: number;

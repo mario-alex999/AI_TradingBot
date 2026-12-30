@@ -6,7 +6,7 @@ GET  /risk/assessments/{id}                one stored assessment
 POST /risk/assessments/{id}/validate       Module 07/09 check: still valid to act on?
 POST /risk/assessments/{id}/consume        admin: Module 07 took it forward (one-way)
 POST /risk/assessments/{id}/cancel         admin: frees its reserved risk (one-way)
-GET  /risk/account                         account-level risk
+GET  /risk/account?account=<login>         account-level risk (a limited person: own account only)
 GET  /risk/portfolio                       exposure, open risk, concentration, correlation
 GET  /risk/config                          active configuration, profiles, version history
 PUT  /risk/config                          admin: new configuration version (reason; loosening needs acknowledgement)
@@ -149,12 +149,12 @@ def build_router(state: AppState, svc: Callable[[], RiskService], rate_limit_per
                                                                           body.get("reason"), c), cid)
 
     @r.get("/account")
-    def account(request: Request, response: Response, cid: str | None = Cid) -> Any:
-        return run(request, response, lambda: svc().account(), cid)
+    def account(request: Request, response: Response, account: str | None = None, cid: str | None = Cid) -> Any:
+        return run(request, response, lambda: svc().account(_account_for(request, account)), cid)
 
     @r.get("/portfolio")
-    def portfolio(request: Request, response: Response, cid: str | None = Cid) -> Any:
-        return run(request, response, lambda: svc().portfolio(), cid)
+    def portfolio(request: Request, response: Response, account: str | None = None, cid: str | None = Cid) -> Any:
+        return run(request, response, lambda: svc().portfolio(_account_for(request, account)), cid)
 
     @r.get("/config")
     def get_config(request: Request, response: Response, cid: str | None = Cid) -> Any:
@@ -220,6 +220,28 @@ def build_router(state: AppState, svc: Callable[[], RiskService], rate_limit_per
         return run(request, response, lambda: svc().health(), cid)
 
     return r
+
+
+def _account_for(request: Request, account: str | None) -> int | None:
+    """Which MT5 account the account/portfolio view covers. A signed-in person limited to some accounts sees their own
+    (the first one by default) and is refused any other; everyone else gets ?account= or the default account."""
+    from aurum.api.security import authenticate
+    from aurum.auth.service import AuthError
+    try:
+        who = authenticate(request)
+    except (AuthError, AttributeError):          # not signed in, or no auth service configured (tests, scripts)
+        who = None
+    scope = getattr(who, "account_scope", None)
+    if account not in (None, "") and not str(account).strip().isdigit():
+        raise RiskError(422, "INVALID_ACCOUNT", "account must be an MT5 account number.")
+    if scope is not None:
+        if not scope:
+            raise RiskError(403, "ACCOUNT_FORBIDDEN", "Your user is not allowed any trading account.")
+        if account in (None, ""):
+            return int(scope[0])
+        if str(account).strip() not in {str(x) for x in scope}:
+            raise RiskError(403, "ACCOUNT_FORBIDDEN", "Your user may not view that account.")
+    return int(str(account).strip()) if account not in (None, "") else None
 
 
 def _config_keys(changes: dict[str, Any]) -> dict[str, Any]:
