@@ -13,9 +13,10 @@ from aurum.decision.candidates.setups import (TEMPLATES, Candidate, bos_continua
                                               liquidity_sweep_reversal, order_block_continuation, premium_discount_ote, range_edge_rejection,
                                               session_breakout)
 from aurum.decision.candidates.sizing import suggest_volume
-from aurum.decision.config import DecisionConfigError, build_config
+from aurum.decision.config import DecisionConfigError, build_config, with_overrides
 from aurum.decision.gates import (FAIL, PASS, WARN, account_risk, confidence_cap, cot, data_quality, duplication, event_risk, first_failure,
-                                  market_open, net_risk_reward, risk_reward_gate, run_gates, spread_volatility, structure_conflict)
+                                  market_open, net_risk_reward, risk_reward_gate, run_gates, spread_volatility, structure_conflict,
+                                  timeframe_agreement)
 from aurum.decision.adapters import positioning_summary
 from aurum.decision.backtest.replay import candidates_at
 from aurum.decision.lifecycle import ACTIVE, STATUSES, TRANSITIONS, IllegalTransition, check
@@ -452,6 +453,24 @@ def test_structure_conflict_fails_only_when_the_template_requires_alignment():
     assert structure_conflict(context(), candidate(), CFG, []).result == PASS
 
 
+def test_timeframe_agreement_needs_every_frame_down_to_the_ideas_own():
+    ctx = context()                                            # D1, H4 and H1 bullish; M15 has no analysis
+    r = timeframe_agreement(ctx, candidate(), CFG, [])        # an H1 idea checks D1, H4, H1 only
+    assert r.result == PASS and r.thresholds["timeframes"] == ["D1", "H4", "H1"]
+    assert timeframe_agreement(ctx, candidate(timeframe="M15"), CFG, []).result == FAIL     # M15 unknown blocks an M15 idea
+    ctx.analyses["H4"] = analysis("H4", bias="ranging")
+    r = timeframe_agreement(ctx, candidate(), CFG, [])
+    assert r.result == FAIL and r.evidence["disagreeing"] == ["H4"] and "H4 ranging" in r.evidence["reason"]
+    assert timeframe_agreement(context(), candidate(direction="short"), CFG, []).result == FAIL
+    off = with_overrides(CFG, {"gates": {"timeframe_agreement": {"enabled": False}}})
+    assert timeframe_agreement(ctx, candidate(), off, []).result == PASS
+
+
+def test_timeframe_agreement_rejects_unknown_timeframes():
+    with pytest.raises(DecisionConfigError):
+        build_config({"gates": {"timeframe_agreement": {"timeframes": ["D2"]}}})
+
+
 def test_account_gate():
     c = candidate()
     limits = {"max_open_positions": 2, "max_daily_loss_pct": 3.0, "max_total_exposure_pct": 10.0, "max_correlated_exposure_pct": 5.0}
@@ -483,9 +502,9 @@ def test_cot_only_ever_warns():
     assert cot(context(cot={"available": False, "reason": "none"}), c, CFG, []).result == WARN
 
 
-def test_run_gates_checks_all_nine_and_reports_the_first_failure():
+def test_run_gates_checks_all_ten_and_reports_the_first_failure():
     results = run_gates(context(intelligence=intel(state="RELEASE_WINDOW", regime="VERY_HIGH")), candidate(), CFG)
-    assert len(results) == 9 and first_failure(results) == "event_risk"
+    assert len(results) == 10 and first_failure(results) == "event_risk"
     assert first_failure(run_gates(context(), candidate(), CFG)) is None
     assert confidence_cap(run_gates(context(intelligence=intel(state="UNKNOWN")), candidate(), CFG)) == 60.0
 
@@ -670,7 +689,8 @@ def test_conflicting_timeframes_wait():
     ctx.analyses["M15"] = analysis("M15", bias="bearish")
     ctx.analyses["M5"] = analysis("M5", bias="bearish")
     ctx.analyses["H4"] = analysis("H4", bias="bullish")
-    result, conflicts = decision_for(ctx, EASY)
+    no_agreement = with_overrides(EASY, {"gates": {"timeframe_agreement": {"enabled": False}}})   # the gate would block first
+    result, conflicts = decision_for(ctx, no_agreement)
     assert result["decision"] == "WAIT" and any(c["kind"] == "timeframes" for c in conflicts)
 
 
@@ -786,3 +806,10 @@ def test_every_candidate_leaves_module_05_on_the_tick_grid():
     for price in (c.stop_loss, c.take_profit, *([c.take_profit2] if c.take_profit2 else [])):
         assert Decimal(repr(price)) % Decimal("0.0001") == 0, price
     assert c.risk_reward == round(lv.risk_reward(c.entry_mid, c.stop_loss, c.take_profit), 2)
+
+
+def test_a_stop_under_six_spreads_is_blocked():
+    # spread 8 points = 0.00008; a 0.00035 stop is 4.4 spreads (passed the old 3-spread rule), a 0.0010 stop is 12.5
+    assert CFG.gates["min_stop_spread_multiple"] == 6.0
+    assert spread_volatility(context(), candidate(stop_loss=1.09965), CFG, []).result == FAIL
+    assert spread_volatility(context(), candidate(), CFG, []).result == PASS

@@ -25,8 +25,12 @@ ALL_GRADES = ["A", "B", "C", "D", "F"]
 PROFILES: dict[str, dict[str, Any]] = {
     # Frozen. Do not change: this is the benchmark (the engine before the 22 Nov 2026 rule changes).
     "baseline": {"levels": {"min_stop_atr": 0.0},
-                 "selection": {"dedupe": False, "counter_trend_min_grades": ALL_GRADES}},
+                 "selection": {"dedupe": False, "counter_trend_min_grades": ALL_GRADES},
+                 "gates": {"timeframe_agreement": {"enabled": False}, "min_stop_spread_multiple": 3.0}},
     "current": {},                                                          # config/ai_engine.yaml as it is now
+    # Every rule change keeps a profile of the rules it replaced, so `decide benchmark` shows whether it helped.
+    "no_timeframe_agreement": {"gates": {"timeframe_agreement": {"enabled": False}}},   # current without the top-down check
+    "stop_3_spread": {"gates": {"min_stop_spread_multiple": 3.0}},                     # current with the old 3-spread stop rule
     "selection": {"levels": {"min_stop_atr": 0.0}},                         # one signal per idea + counter-trend rule
     "min_stop_1atr": {"levels": {"min_stop_atr": 1.0},
                       "selection": {"dedupe": False, "counter_trend_min_grades": ALL_GRADES}},

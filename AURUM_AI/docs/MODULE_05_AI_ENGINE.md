@@ -38,6 +38,12 @@ After a signal is published, its outcome is labelled from stored M5 candles (`au
 a limit at the middle of the entry zone, the price the risk-reward is quoted from. The hosted Module 08 worker runs the
 labelling every 5 minutes (step `signal_outcomes`); elsewhere run `python -m aurum.cli decide outcomes-update`.
 
+Results are charged the spread (`outcomes.charge_spread`, on by default): a triggered idea's R is reduced by the median
+spread of the candles before it, divided by its risk, so a stop-out costs a little more than 1R and a target pays a little
+less than planned. Stored candles are bid prices, so without this every result looked better than a real trade.
+Outcomes labelled before 30 Dec 2026 were stored before this change and are not charged; only ideas still open are
+relabelled.
+
 The same worker keeps a rolling strategy evaluation (step `strategy_evaluation`, `aurum/orchestration/agent_runs.py`):
 one instrument per pass, the one evaluated longest ago, backtested with this module's `backtest` over its last
 `STRATEGY_EVALUATION_HOURS` (default 24) of stored history ending at its newest candle; every instrument once per

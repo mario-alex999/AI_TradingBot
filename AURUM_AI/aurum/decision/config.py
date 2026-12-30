@@ -10,7 +10,7 @@ from typing import Any
 
 import yaml
 
-from aurum.config import PROJECT_ROOT
+from aurum.config import PROJECT_ROOT, TIMEFRAME_SECONDS
 
 CONFIG_PATH = PROJECT_ROOT / "config" / "ai_engine.yaml"
 
@@ -58,12 +58,14 @@ DEFAULTS: dict[str, Any] = {
         "weekly_close_buffer_minutes": 60,
         "session_filters": {},                # {template: {symbol: [blocked session names]}}
         "max_spread_multiple": 3.0,
-        "min_stop_spread_multiple": 3.0,
+        "min_stop_spread_multiple": 6.0,      # stops under 6 spreads lost 52R of 62R in the Nov-Dec 2026 replay
         "blocked_volatility_regimes": ["VERY_HIGH"],
         "correlation_groups": [["EURUSD", "GBPUSD"]],
         "account_stale_minutes": 120,
         "unknown_event_confidence_cap": 60.0,
         "cot_oppose_warns": True,
+        # Top-down check: every timeframe from the highest down to the idea's own must point the idea's way.
+        "timeframe_agreement": {"enabled": True, "timeframes": ["D1", "H4", "H1", "M15"]},
     },
     "score": {
         "weights": {"setup_quality": 30.0, "htf_alignment": 20.0, "session_fit": 15.0, "liquidity_context": 15.0,
@@ -73,7 +75,7 @@ DEFAULTS: dict[str, Any] = {
         "min_outcomes_for_calibration": 100,
     },
     "ai_review": {"prompt_version": "1", "unavailable_confidence_cap": 70.0, "min_grade": "C", "max_retries": 0},
-    "outcomes": {"max_hold_candles": 96, "candle_timeframe": "M5"},
+    "outcomes": {"max_hold_candles": 96, "candle_timeframe": "M5", "charge_spread": True},
     "backtest": {"step_timeframe": "H1", "slippage_r": 0.05, "commission_r": 0.0, "split_date": None, "small_sample": 30,
                  "account_start": 10000.0},
 }
@@ -160,6 +162,9 @@ def build_config(overrides: dict[str, Any] | None = None) -> DecisionConfig:
         raise DecisionConfigError("levels.min_stop_atr must be at least 0 and below levels.max_stop_atr")
     if data["gates"]["min_rr"] <= 0:
         raise DecisionConfigError("gates.min_rr must be positive")
+    agreement = data["gates"]["timeframe_agreement"]
+    if not agreement["timeframes"] or not set(agreement["timeframes"]) <= set(TIMEFRAME_SECONDS):
+        raise DecisionConfigError("gates.timeframe_agreement.timeframes must list known timeframes")
     if sum(data["score"]["weights"].values()) != 100.0:
         raise DecisionConfigError("score.weights must add up to 100")
     problems = family_problems(data)

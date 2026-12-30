@@ -75,3 +75,27 @@ Ten days, one market phase, about 80–120 trades: these are leads, not proof. A
 an edge, and backtests that look good can fail live. Retest on months of history (see *More history* in
 HISTORICAL_EVALUATION.md) before trusting or extending any of it.
 
+
+## Changes of 30 Dec 2026: timeframe agreement and stops of at least 6 spreads
+
+**Evidence.** All 168 ideas whose entry was reached between 16 Nov and 30 Dec 2026 were replayed on stored M5 candles
+for up to 8 hours, with the spread charged, the fill candle never counted as a win, and a candle touching both stop and
+target counted as a loss:
+
+| Group | Ideas | Win rate at 1:3 | Net R per idea at 1:3 | Total |
+|---|---|---|---|---|
+| All | 168 | 15% | −0.37 | −61.6R |
+| Stop under 6 spreads | 60 | 10% | −0.87 | −52.1R |
+| Stop at least 6 spreads | 108 | 19% | −0.09 | −9.5R |
+| Against both D1 and H4 | 14 | 0% | −1.09 | −15.3R |
+| With both D1 and H4 | 114 | 16% | −0.39 | −44.5R |
+
+* `gates.min_stop_spread_multiple` went from 3 to 6. Tight stops were where the losses were; widening stops instead had
+  already been tested (`min_stop_1atr` above) and did worse.
+* `gates.timeframe_agreement` was added on request of the owner: no idea unless D1 down to its own timeframe agree. The
+  data supports blocking ideas against D1 and H4 (all 14 lost), but agreement of D1 and H4 alone did not make ideas
+  profitable; H1 and M15 agreement could not be measured from stored ideas. Its benchmark is still to be run
+  (`decide benchmark --profiles current,no_timeframe_agreement,stop_3_spread`).
+* `outcomes.charge_spread` makes the labelled results include the spread.
+
+Thirteen trading days, one bearish phase, and only 3 closed real trades: leads, not proof.

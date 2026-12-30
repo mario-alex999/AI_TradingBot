@@ -281,3 +281,13 @@ def test_hold_limit_exits_at_the_close():
 def test_outcome_states_for_the_dashboard(stored, state):
     from aurum.decision.frontend_views import outcome_view
     assert outcome_view(stored)["state"] == state
+
+
+def test_the_spread_is_charged_on_a_filled_trade():
+    # risk = 1.1000 - 1.0950 = 0.0050; a 0.0005 spread costs 0.1R on the win and on the loss
+    win = label("long", 1.0995, 1.1005, 1.0950, 1.1100, T + timedelta(hours=6),
+                candles([(1.1010, 1.0999, 1.1005), (1.1110, 1.1000, 1.1100)]), 96, spread_price=0.0005)
+    assert win.result == "tp" and win.r_multiple == pytest.approx(2.0 - 0.1)
+    loss = label("long", 1.0995, 1.1005, 1.0950, 1.1100, T + timedelta(hours=6),
+                 candles([(1.1010, 1.0999, 1.1005), (1.1005, 1.0940, 1.0950)]), 96, spread_price=0.0005)
+    assert loss.result == "sl" and loss.r_multiple == pytest.approx(-1.1)

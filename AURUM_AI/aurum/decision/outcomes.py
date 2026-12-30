@@ -3,6 +3,10 @@
 The entry is a limit at the zone mid-point, which is what the risk-reward is quoted from. So ``touched`` means price reached
 the zone, while ``filled`` needs it to reach the mid-point. Candles do not show the order of events inside them, so
 anything undecidable within one candle is ``ambiguous`` and counts as a loss.
+
+``spread_price`` charges the spread: a filled trade's R is reduced by spread / risk (the cost of crossing the spread
+once, in R), so a stop-out costs a little more than 1R and a target pays a little less than its plan. Stored candles are
+bid prices, so without it every result looks better than a real trade would have been.
 """
 from __future__ import annotations
 
@@ -29,7 +33,7 @@ class Outcome:
 
 
 def label(direction: str, entry_low: float, entry_high: float, stop: float, target: float, expires_at: datetime,
-          candles: pd.DataFrame, max_hold_candles: int) -> Outcome:
+          candles: pd.DataFrame, max_hold_candles: int, spread_price: float | None = None) -> Outcome:
     """Walk candles closed after the candidate's ``as_of``, oldest first. ``candles`` needs ts_utc, high, low and close."""
     long = direction == "long"
     mid = (entry_low + entry_high) / 2
@@ -39,9 +43,10 @@ def label(direction: str, entry_low: float, entry_high: float, stop: float, targ
         out.result = "expired"
         return out
     best, worst, held = 0.0, 0.0, 0
+    cost = (spread_price or 0.0) / risk
 
     def finish(result: str, r: float, at: Any, price: float) -> Outcome:
-        out.result, out.r_multiple, out.resolved_at, out.exit_price = result, round(r, 3), at, price
+        out.result, out.r_multiple, out.resolved_at, out.exit_price = result, round(r - cost, 3), at, price
         out.mfe_r, out.mae_r = round(best, 3), round(worst, 3)
         return out
 

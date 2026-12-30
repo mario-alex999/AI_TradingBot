@@ -265,7 +265,7 @@ def backtest(from_: datetime = typer.Option(..., "--from"), to: datetime = typer
 @decide_app.command("benchmark")
 def benchmark(from_: datetime = typer.Option(..., "--from"), to: datetime = typer.Option(..., "--to"),
               profiles: str = typer.Option("current", "--profiles",
-                                           help="Comma-separated: current, selection, min_stop_1atr, no_choch, choch_only. "
+                                           help="Comma-separated: current, no_timeframe_agreement, stop_3_spread, selection, min_stop_1atr, no_choch, choch_only. "
                                                 "The frozen baseline always runs too."),
               symbol: Optional[str] = typer.Option(None, "--symbol"),
               out: Optional[str] = typer.Option(None, "--out", help="Write the full report (with every trade) as JSON.")) -> None:

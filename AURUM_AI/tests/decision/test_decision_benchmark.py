@@ -20,7 +20,8 @@ def trade(result="tp", gross=2.0, grade="B", template="fair_value_gap_retracemen
 
 def test_the_baseline_is_frozen_to_the_original_rules():
     assert bm.PROFILES["baseline"] == {"levels": {"min_stop_atr": 0.0},
-                                      "selection": {"dedupe": False, "counter_trend_min_grades": ["A", "B", "C", "D", "F"]}}
+                                      "selection": {"dedupe": False, "counter_trend_min_grades": ["A", "B", "C", "D", "F"]},
+                                      "gates": {"timeframe_agreement": {"enabled": False}, "min_stop_spread_multiple": 3.0}}
 
 
 def test_costs_are_applied_to_the_gross_result():

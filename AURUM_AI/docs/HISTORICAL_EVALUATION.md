@@ -23,8 +23,10 @@ replays each named rule set on the same history and compares it with a **frozen 
 
 | Profile | Rules |
 |---|---|
-| `baseline` | **Frozen**: the engine before the 22 Nov 2026 changes (no minimum stop, no one-signal-per-idea, counter-trend reversals at any grade). Always runs. Never edit it. |
+| `baseline` | **Frozen**: the engine before the 22 Nov 2026 changes (no minimum stop, no one-signal-per-idea, counter-trend reversals at any grade, no timeframe agreement, stops at least 3 spreads). Always runs. Never change what it does: when a later rule ships switched on, add that rule's old setting here so the baseline stays the same. |
 | `current` | `config/ai_engine.yaml` as it is now |
+| `no_timeframe_agreement` | Current, without the top-down timeframe check (the rules before 30 Dec 2026) |
+| `stop_3_spread` | Current, with the old rule of stops at least 3 spreads instead of 6 |
 | `selection` | Baseline + one signal per idea + counter-trend reversals need A/B |
 | `min_stop_1atr` | Baseline + stops at least 1 ATR from the entry |
 | `no_choch` | Baseline without the `choch_reversal` template |
@@ -47,6 +49,12 @@ the baseline's and its worst drawdown (in R) is at most 25% deeper. A higher pro
 not pass.
 
 Results of the first run (10–20 Nov 2026) are in [STRATEGIES.md](STRATEGIES.md).
+
+**Rule changes are tested here before they go live.** Every change to how ideas are found, filtered or exited adds a
+profile with the rule it replaces (as `no_timeframe_agreement` and `stop_3_spread` do), and is run with
+`decide benchmark --profiles current,<old rule>` on at least the last few weeks of stored history, under base and high
+costs, before it is merged. The result goes in [STRATEGIES.md](STRATEGIES.md). A rule that does not beat the profile it
+replaces is not switched on.
 
 **Splits.** Results are broken down by grade band (A/B recommended vs C/D research), template, symbol, higher-timeframe
 alignment (`with`: D1 and H4 agree with the trade, `against`: both oppose, `mixed`), regime and session, at base costs.
