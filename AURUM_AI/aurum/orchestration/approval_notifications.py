@@ -275,7 +275,8 @@ class ApprovalNotifier:
         delivered = self._send(approvals)
         message = self._message(approvals, approval_id, candidate)
         deliveries = self._deliveries(approval_id)
-        posts = self._post_idea(message)
+        posts = self._post_idea({**message, "idea_id": idea_id, "template": candidate.get("template"),
+                                 "take_profit2": candidate.get("take_profit2")})
         return {**base, "status": "notified", "approval_id": approval_id, "risk_decision": message.get("risk_decision"),
                 "notification": message, "deliveries": deliveries, "delivered_now": delivered, "signal_posts": posts,
                 "review_url": message.get("review_url"), "waiting_for": "Module 07 approval decision",
@@ -298,15 +299,16 @@ class ApprovalNotifier:
             from aurum.api.market_queries import MarketQueries
             from aurum.orchestration.signal_posts import SignalPoster
             mq = MarketQueries(self.engine)
-            self._poster = SignalPoster(self.svc.settings, candles=lambda sym, tf: mq.candles(sym, tf, limit=120))
+            self._poster = SignalPoster(self.svc.settings, candles=lambda sym, tf: mq.candles(sym, tf, limit=120),
+                                        engine=self.engine)
         return self._poster
 
-    def _post_idea(self, message: dict[str, Any]) -> dict[str, Any]:
+    def _post_idea(self, message: dict[str, Any], record: bool = True) -> dict[str, Any]:
         """One read-only post with a chart to the Telegram channel / WhatsApp group (docs/module08/SIGNAL_POSTS.md).
         Runs once per idea: only here, after Module 07 opened the idea's first request. A failure never undoes the
         request; it is reported."""
         try:
-            return self.poster().post(message)
+            return self.poster().post(message, record=record)
         except Exception as exc:  # noqa: BLE001
             return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"[:200]}
 
@@ -340,8 +342,9 @@ class ApprovalNotifier:
                    "strategy": f"TEST POST - {c['template']}", "entry_zone": [c["entry_low"], c["entry_high"]],
                    "entry": round((c["entry_low"] + c["entry_high"]) / 2, 6), "stop_loss": c["stop_loss"],
                    "take_profit": c["take_profit"], "risk_reward": c["risk_reward"], "evidence_grade": c["grade"],
-                   "evidence_score": c["confidence"], "expires_at": _iso(c["expires_at"])}
-        return {"idea_id": c["candidate_uid"], **self._post_idea(message)}
+                   "evidence_score": c["confidence"], "expires_at": _iso(c["expires_at"]), "template": c["template"],
+                   "take_profit2": c.get("take_profit2")}
+        return {"idea_id": c["candidate_uid"], **self._post_idea(message, record=False)}     # no follow-ups for a test
 
     def _deliveries(self, approval_id: str) -> dict[str, dict[str, int]]:
         """Delivery status per channel for this request's notifications."""

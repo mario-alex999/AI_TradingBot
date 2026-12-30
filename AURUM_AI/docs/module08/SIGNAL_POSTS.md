@@ -12,12 +12,38 @@ Position** tool draws it, plus a caption with every parameter.
 
 * **Chart** (1280 × 720 PNG): the last 90 stored candles of the idea's timeframe, then the position box to the right of
   the last candle. Buy: green box from entry up to take profit, red box from entry down to stop loss. Sell: the
-  reverse. Entry, SL and TP are tagged on the box and on the price axis; the title shows symbol, timeframe, BUY/SELL,
-  entry, SL, TP and risk-reward. If no candles are stored the box is drawn on its own.
-* **Caption**: BUY/SELL and symbol, timeframe, strategy, entry, entry zone, stop loss, take profit, risk-reward, setup
-  grade and score, valid-until time (UTC), up to three supporting reasons, and "AURUM demo signal for information only,
-  not financial advice". No review link: channel members are not reviewers. Telegram limits captions to 1,024
-  characters; a longer caption drops the reasons.
+  reverse. A second target (`take_profit2`, when the idea has one) extends the green box in a lighter shade, tagged
+  TP2. The entry zone (the order block, fair value gap or other zone the strategy entered from, named after the
+  template) is shaded blue over the last 30 candles. Entry, SL, TP and TP2 are tagged on the box and on the price axis;
+  the title shows symbol, timeframe, BUY/SELL, entry, SL, TP and risk-reward. If no candles are stored the box is drawn
+  on its own.
+* **Caption**: BUY/SELL and symbol, timeframe, strategy, entry, entry zone with its name, stop loss, take profit and
+  take profit 2 each with the distance from entry in pips (FX 0.0001, JPY pairs 0.01, gold 0.1) or points (indices),
+  risk-reward, setup grade and score, valid-until time (UTC), up to three supporting reasons, and "AURUM demo signal
+  for information only, not financial advice". No review link: channel members are not reviewers. Telegram limits
+  captions to 1,024 characters; a longer caption drops the reasons.
+
+## Follow-up replies and the weekly scorecard
+
+Each idea post is stored (table `signal_posts`, migration `0024_signal_posts.sql`). The worker step `signal_posts`
+(each pass, only while `TELEGRAM_SIGNALS_ENABLED` is on) reads Module 05's outcome labels (`candidate_outcomes`, from
+stored M5 candles every 5 minutes, spread included) and replies **under the idea's post**:
+
+| Outcome | Reply |
+|---|---|
+| entry reached | 🎯 entry reached, with the time |
+| take profit hit | ✅ take profit hit, exit price, R multiple |
+| stop loss hit | ❌ stop loss hit, exit price, R multiple |
+| expired after entry | ⌛ closed at expiry, exit price, R multiple |
+| expired before entry | ⌛ expired, entry never reached, no trade |
+| TP and SL in one candle | ⚠️ result unclear |
+
+Each reply is sent once; a reply Telegram refuses is tried again on the next pass. These are hypothetical outcomes of
+the posted levels, as on the AI Signals page; they are not the demo account's fills.
+
+On **Sunday from 18:00 UTC** (before the FX market reopens) the step posts a **weekly scorecard** once: ideas posted in
+the last 7 days, take profits, stop losses, expired without entry, still open, win rate of the decided ones, total R,
+and the best idea. Test posts are not stored, so they get no replies and are not counted.
 
 ## Which ideas, and how often
 
@@ -43,8 +69,9 @@ Posting happens inside WF08-04's `notify`, right after Module 07 opens an idea's
 
    `TELEGRAM_BOT_TOKEN` is already set for approvals. Redeploy so the variables take effect.
 4. Check: `GET /api/v1/orchestration/signal-posts/status` shows `telegram.enabled` and `telegram.configured` true.
-5. Test (signed in as an admin): `POST /api/v1/orchestration/signal-posts/test` with `{}` posts the newest idea, its
-   strategy marked "TEST POST", or `{"ideaId": "<id>"}` for a specific one. It opens no approval request.
+5. Test: dashboard *Settings → Notifications → Telegram channel posts → Send test post* (people with
+   `orchestration:manage`), or `POST /api/v1/orchestration/signal-posts/test` with `{}` (newest idea) or
+   `{"ideaId": "<id>"}`. The post's strategy is marked "TEST POST"; it opens no approval request and gets no replies.
 
 A private channel's id: forward any channel post to a bot such as `@userinfobot`, which replies with the `-100…` id.
 
@@ -62,6 +89,9 @@ is not built. A Telegram-to-WhatsApp bridge does not remove the risk either: bri
 | `WHATSAPP_INSTANCE_ID`, `WHATSAPP_API_TOKEN` | the instance id and token (secret) |
 | `WHATSAPP_GROUP_ID` | the group's `…@g.us` id; `GET /api/v1/orchestration/signal-posts/whatsapp-groups` (admin) lists the groups the linked number is in |
 
+Dashboard: `aurum-frontend/src/components/settings/ChannelPostsPanel.tsx` (status and the test button; test in
+`src/test/telegram.test.tsx`).
+
 ## API
 
 | Route | Who | What |
@@ -72,7 +102,10 @@ is not built. A Telegram-to-WhatsApp bridge does not remove the risk either: bri
 
 ## Tests
 
-`tests/orchestration/test_signal_posts.py`: caption contents (Telegram HTML escaping, 1,024-character limit, WhatsApp
+`tests/orchestration/test_signal_posts.py`: pips / points per instrument, the zone name and TP2 in the caption, the
+zone band on the chart; an idea post is stored once and a test post not at all; follow-ups reply under the post once
+for the entry and once for the result, and retry a refused reply; the scorecard goes out once, only on Sunday from
+18:00 UTC, with the right counts; the worker step. Also: caption contents (Telegram HTML escaping, 1,024-character limit, WhatsApp
 formatting); the chart's box colours above and below entry for a buy and a sell, and a chart with no candles; nothing is
 sent while switched off or not configured; the Telegram `sendPhoto` request (chat, HTML caption, PNG); one retry; a
 refusal is reported without the bot token; candle or chart failures fall back to a text post; the Green-API request and

@@ -161,7 +161,8 @@ class Recorder:
     def __init__(self, fail=False):
         self.posts, self.fail = [], fail
 
-    def post(self, message):
+    def post(self, message, record=True):
+        self.record = record
         if self.fail:
             raise RuntimeError("boom")
         self.posts.append(message)
@@ -177,6 +178,7 @@ def test_notify_posts_each_idea_once_and_a_failure_never_undoes_the_request(worl
     out = notifier.notify(uid)
     assert out["status"] == "notified" and out["signal_posts"] == {"status": "sent"}
     assert rec.posts[0]["symbol"] == "EURUSD" and rec.posts[0]["stop_loss"] and rec.posts[0]["take_profit"]
+    assert rec.posts[0]["idea_id"] == uid and rec.record is True and "take_profit2" in rec.posts[0]
     assert notifier.notify(uid)["status"] == "skipped" and len(rec.posts) == 1       # once per idea
     notifier._poster = Recorder(fail=True)
     other = idea(h, symbol="GBPUSD")
@@ -193,4 +195,110 @@ def test_test_post_uses_the_newest_idea_and_opens_no_request(world):  # noqa: F8
     uid = idea(h)
     out = notifier.signal_posts_test()
     assert out["idea_id"] == uid and out["status"] == "sent" and rec.posts[0]["strategy"].startswith("TEST POST")
+    assert rec.record is False                         # a test post gets no follow-up replies
     assert notifier.pending()["count"] == 0
+
+
+# ---- richer caption and chart ---------------------------------------------------------------------------------------------------
+def test_caption_shows_pips_the_zone_and_tp2():
+    m = {**MSG, "template": "order_block_continuation", "take_profit2": 1.07500}
+    tg = caption(m)
+    assert "(18.0 pips)" in tg and "(47.0 pips)" in tg and "<b>Take profit 2:</b> 1.07500 (69.7 pips)" in tg
+    assert "Entry zone (order block): 1.08160 - 1.08240" in tg
+    gold = caption({**MSG, "symbol": "XAUUSD", "entry": 2650.4, "stop_loss": 2641.2, "take_profit": 2672.9, "entry_zone": None})
+    assert "(92.0 pips)" in gold and "(225.0 pips)" in gold
+    assert "(1,200.0 pts)" in caption({**MSG, "symbol": "US30", "entry": 44000, "stop_loss": 45200, "take_profit": 42000})
+    assert "fair value gap" in caption({**MSG, "template": "fair_value_gap_retracement"})
+
+
+def test_chart_draws_the_zone_and_tp2():
+    m = {**MSG, "template": "order_block_continuation", "take_profit2": 1.0740}
+    img = Image.open(io.BytesIO(render_chart(m, bars()))).convert("RGB")
+    blue = [(x, y) for x in range(700, 1100, 7) for y in range(80, 680, 3)
+            if (p := img.getpixel((x, y)))[2] > p[0] + 25 and p[2] > p[1] + 10]
+    assert blue                                         # the order-block band is shaded
+
+
+# ---- stored posts: follow-ups and the scorecard ---------------------------------------------------------------------------------
+def outcome(h, uid, **kw):
+    from aurum.decision.db_models import CandidateOutcome
+    from aurum.database.connection import session_scope
+    with session_scope(h.engine) as s:
+        row = s.get(CandidateOutcome, uid)
+        if row is None:
+            row = CandidateOutcome(candidate_uid=uid, result="open")
+            s.add(row)
+        for k, v in kw.items():
+            setattr(row, k, v)
+
+
+def test_idea_post_is_stored_and_followups_reply_once_under_it(world):  # noqa: F811
+    from datetime import datetime, timezone
+
+    from aurum.orchestration.signal_posts import SignalFollowups
+    h = world[0]
+    uid = idea(h)
+    tg = Opener()
+    p = SignalPoster(settings(), candles=lambda a, b: bars(), telegram=TelegramChannel(settings(), tg), engine=h.engine)
+    assert p.post({**MSG, "idea_id": uid})["status"] == "sent"
+    p.post({**MSG, "idea_id": uid})                     # stored once even if posted again
+    p.post({**MSG, "idea_id": "test-only"}, record=False)
+    clock = [datetime(2026, 12, 30, 10, 0, tzinfo=timezone.utc)]
+    replies = Opener()
+    f = SignalFollowups(settings(), h.engine, telegram=TelegramChannel(settings(), replies), now=lambda: clock[0])
+    assert f.run() == {"replies_sent": 0, "replies_failed": 0}           # no outcome yet
+    outcome(h, uid, result="open", touched=True, filled=False)
+    assert f.run()["replies_sent"] == 0                                    # still nothing new
+    outcome(h, uid, filled=True, filled_at=datetime(2026, 12, 30, 10, 5, tzinfo=timezone.utc))
+    assert f.run()["replies_sent"] == 1
+    body = json.loads(replies.calls[-1].data)
+    assert "entry reached" in body["text"] and body["reply_parameters"]["message_id"] == 42
+    assert f.run()["replies_sent"] == 0                                    # entry reported once
+    outcome(h, uid, result="tp", r_multiple=2.6, exit_price=1.07727)
+    assert f.run()["replies_sent"] == 1 and "take profit hit" in json.loads(replies.calls[-1].data)["text"]
+    assert "+2.60R" in json.loads(replies.calls[-1].data)["text"]
+    assert f.run()["replies_sent"] == 0 and len(replies.calls) == 2       # finished: never again
+    # A failed reply is tried again on the next pass.
+    other = idea(h, symbol="GBPUSD")
+    p.post({**MSG, "idea_id": other})
+    outcome(h, other, result="expired", filled=False)
+    bad = SignalFollowups(settings(), h.engine, telegram=TelegramChannel(settings(), Opener(status=500, body=b"{}")))
+    assert bad.run()["replies_failed"] == 1
+    assert f.run()["replies_sent"] == 1 and "entry never reached" in json.loads(replies.calls[-1].data)["text"]
+
+
+def test_scorecard_posts_once_on_sunday_evening(world):  # noqa: F811
+    from datetime import datetime, timezone
+
+    from aurum.orchestration.signal_posts import SignalFollowups, scorecard_text
+    h = world[0]
+    p = SignalPoster(settings(), telegram=TelegramChannel(settings(), Opener()), engine=h.engine)
+    a, b, c = idea(h), idea(h, symbol="GBPUSD"), idea(h, symbol="XAUUSD")
+    for uid in (a, b, c):
+        p.post({**MSG, "idea_id": uid})
+    outcome(h, a, result="tp", filled=True, r_multiple=2.5)
+    outcome(h, b, result="sl", filled=True, r_multiple=-1.0)
+    clock = [datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc)]          # Thursday: not yet
+    sent = Opener()
+    f = SignalFollowups(settings(), h.engine, telegram=TelegramChannel(settings(), sent), now=lambda: clock[0])
+    assert "scorecard" not in f.run()
+    clock[0] = datetime(2027, 1, 3, 17, 0, tzinfo=timezone.utc)           # Sunday, before 18:00
+    assert "scorecard" not in f.run()
+    clock[0] = datetime(2027, 1, 3, 18, 5, tzinfo=timezone.utc)
+    assert f.run()["scorecard"]["status"] == "sent"
+    text = json.loads(sent.calls[-1].data)["text"]
+    assert "Ideas posted: 3" in text and "Take profit: 1" in text and "Stop loss: 1" in text and "Still open: 1" in text
+    assert "Win rate: 50% of 2 decided" in text and "+1.50R" in text
+    assert "scorecard" not in f.run()                                       # once per week
+    assert "No ideas met the bar" in scorecard_text("x", [])
+
+
+def test_worker_step_replies_from_stored_posts(world, monkeypatch):  # noqa: F811
+    from aurum.orchestration import signal_posts as sp
+    from aurum.orchestration.worker import Worker
+    calls = []
+    monkeypatch.setattr(sp.SignalFollowups, "run", lambda self: calls.append(self.engine) or {"replies_sent": 0})
+    h = world[0]
+    w = Worker.__new__(Worker)
+    w.svc = h.svc
+    assert w._signal_posts() == {"replies_sent": 0} and calls == [h.engine]

@@ -52,7 +52,8 @@ risk.assessment.completed / .requires_review / .blocked (Module 06, for a WF08-0
 * **Telegram channel post.** With `TELEGRAM_SIGNALS_ENABLED=true` and `TELEGRAM_SIGNALS_CHAT_ID` set, `notify` also
   posts the idea once to that channel, as a chart with the Long/Short position box (entry, SL, TP) and a caption
   ([module08/SIGNAL_POSTS.md](module08/SIGNAL_POSTS.md)). The post is read-only, and a failed post never undoes the
-  request; the result is under `signalPosts` in the `notify` response.
+  request; the result is under `signalPosts` in the `notify` response. The post is stored so the worker can reply under
+  it when the entry is reached and when the idea ends.
 * **Notified once.** An idea that already has a Module 07 request is skipped, so repeated or overlapping runs cannot
   notify twice. Module 07's own intake check also refuses duplicates.
 * **One assessment per request.** Module 07 runs its own Module 06 check when it opens the request. Module 06 allows
