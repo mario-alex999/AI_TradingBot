@@ -100,3 +100,61 @@ def test_approval_refused_below_one_to_three_whatever_the_risk_decision(h):
     assert any("below the minimum 1:3" in d for d in e.value.details)
     aid3 = h.ingest(2)["approval_id"]                            # 3.0R passes
     assert h.svc.approve(aid3, h.users["alice"], h.approve_body(aid3))["status"] in ("APPROVED", "EXECUTION_PENDING")
+
+
+class Quote:
+    """CONTROLLED current price for the room-to-stop filter."""
+
+    def __init__(self, h, bid, ask, age_seconds=3):
+        self.h, self.bid, self.ask, self.age = h, Decimal(bid), Decimal(ask), timedelta(seconds=age_seconds)
+
+    def current(self, symbol, now, max_age_seconds=None, prefer_live=False):
+        return {"bid": self.bid, "ask": self.ask, "at": self.h.clock() - self.age, "source": "test"}
+
+
+# cand(): BUY, entry zone mid-point 1.1001, stop 1.0980 -> stop distance 0.0021; half of it left = ask 1.09915
+
+
+def test_idea_with_price_already_next_to_the_stop_is_not_sent(h):
+    assert IntakePolicy().min_stop_room_fraction == Decimal("0.5")
+    h.svc.prices = Quote(h, "1.09870", "1.09880")                 # ask 0.0008 above the stop: 38% of the distance left
+    h.svc.ideas = Ideas([cand(1, h.clock)])
+    out = h.svc.sync_module05()
+    assert out["ingested"] == 0 and out["filtered"] == 1
+    with pytest.raises(intake.IdeaFiltered) as e:
+        h.svc.ingest_candidate(cand(1, h.clock))
+    assert e.value.code == "TOO_CLOSE_TO_STOP" and "38%" in e.value.message and "minimum 50%" in e.value.message
+    # the idea is not dropped: once the price moves back away from the stop it is sent on a later tick
+    h.svc.prices = Quote(h, "1.09990", "1.10000")
+    assert h.svc.sync_module05()["ingested"] == 1
+
+
+def test_idea_with_price_already_past_the_stop_is_not_sent(h):
+    h.svc.prices = Quote(h, "1.09770", "1.09780")
+    with pytest.raises(intake.IdeaFiltered) as e:
+        h.svc.ingest_candidate(cand(1, h.clock))
+    assert e.value.code == "TOO_CLOSE_TO_STOP" and "already past the stop-loss" in e.value.message
+
+
+def test_sell_uses_the_bid_and_enough_room_passes(h):
+    sell = cand(1, h.clock) | {"direction": "short", "entry_low": 1.1000, "entry_high": 1.1002, "stop_loss": 1.1022,
+                               "take_profit": 1.0938}
+    h.svc.ideas = Ideas([sell])
+    h.svc.prices = Quote(h, "1.10120", "1.10200")                 # bid leaves 0.0010/0.0021 = 48%; the ask is irrelevant
+    with pytest.raises(intake.IdeaFiltered):
+        h.svc.ingest_candidate(sell)
+    h.svc.prices = Quote(h, "1.10100", "1.10300")                 # bid leaves 57%
+    assert h.svc.ingest_candidate(sell)["approval_id"]
+
+
+def test_no_fresh_price_or_switched_off_does_not_hold_the_idea_back(h, tmp_path, m07_template_root):
+    h.svc.ideas = Ideas([cand(1, h.clock)])
+    h.svc.prices = Quote(h, "1.09870", "1.09880", age_seconds=3600)   # stale
+    assert h.svc.ingest_candidate(cand(1, h.clock))["approval_id"]
+    from m07_harness import H
+    (tmp_path / "off").mkdir()
+    world = H(tmp_path / "off", m07_template_root, policy=Policy(intake=IntakePolicy(min_stop_room_fraction=0)))
+    world.svc.ideas = Ideas([cand(1, world.clock)])
+    world.svc.prices = Quote(world, "1.09870", "1.09880")
+    assert world.svc.ingest_candidate(cand(1, world.clock))["approval_id"]
+    world.engine.dispose()

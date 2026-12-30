@@ -103,6 +103,11 @@ class IntakePolicy(_Strict):
     # reward-to-risk to the first target, from the idea's own prices (0 = off). Also checked at approval, so a changed
     # version or a risk override can never approve a trade below it
     min_risk_reward: Decimal = Field(Decimal(3), ge=0, le=20)
+    # when the idea arrives, the current price (bid for a SELL, ask for a BUY) must still be at least this fraction of the
+    # stop distance away from the stop-loss (0 = off). Keeps out setups that are already failing: price past the entry and
+    # next to the stop, or past it. Replay 15 Nov-30 Dec: of 25 ideas with less than half the stop distance left, 18 hit
+    # the stop first and 1 the target. Without a fresh price the idea is not held back (later checks still apply)
+    min_stop_room_fraction: Decimal = Field(Decimal("0.5"), ge=0, lt=1)
     day_timezone: str = "UTC"       # where the day of max_ideas_per_day starts and ends
 
     @field_validator("day_timezone")

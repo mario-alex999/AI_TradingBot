@@ -46,7 +46,8 @@ risk.assessment.completed / .requires_review / .blocked (Module 06, for a WF08-0
   block is in Module 06 `OVERRIDABLE`, no error) is handed to Module 07 like a passed one while Module 07's
   `review.allow_risk_override` is on. Any other block is skipped with "its block cannot be overridden".
 * **Approval policy limits.** Module 07 opens a request only for ideas that pass its policy `intake` (score strictly
-  above 60, reward-to-risk at least 1:3, at most 5 new ideas a day; APPROVAL_STATE_MACHINE.md). An idea it filters is
+  above 60, reward-to-risk at least 1:3, price still at least half the stop distance away from the stop-loss, at most 5
+  new ideas a day; APPROVAL_STATE_MACHINE.md). An idea it filters is
   reported as `skipped` with the reason ("Not sent: ..."), not as a failure, and nobody is notified.
 * **Telegram channel post.** With `TELEGRAM_SIGNALS_ENABLED=true` and `TELEGRAM_SIGNALS_CHAT_ID` set, `notify` also
   posts the idea once to that channel, as a chart with the Long/Short position box (entry, SL, TP) and a caption

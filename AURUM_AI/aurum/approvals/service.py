@@ -2086,8 +2086,8 @@ class ApprovalService:
         return self.ingest(raw, source="module05", who=SYSTEM, source_ref=uid, supersedes=supersedes)
 
     def _filter_candidate(self, c: dict[str, Any]) -> None:
-        """The policy's ``intake`` filters for a new Module 05 idea: final score, reward-to-risk to the first target and the
-        number of ideas already taken in today. Raises intake.IdeaFiltered when the idea must not become a request."""
+        """The policy's ``intake`` filters for a new Module 05 idea: final score, reward-to-risk to the first target, room
+        left between the current price and the stop-loss, and the number of ideas already taken in today. Raises intake.IdeaFiltered when the idea must not become a request."""
         pol = self.policy_obj().intake
         score = D(c.get("confidence"))
         if score is None or score <= pol.min_score:
@@ -2098,11 +2098,47 @@ class ApprovalService:
             if rr is None or rr.quantize(Decimal("0.01")) < pol.min_risk_reward:
                 raise intake.IdeaFiltered("RR_BELOW_MINIMUM", f"Reward-to-risk {rr:.2f} is below the minimum 1:{pol.min_risk_reward}."
                                           if rr is not None else "Reward-to-risk is unknown.")
+        room = self._stop_room(c) if pol.min_stop_room_fraction > 0 else None
+        if room is not None and room[0] < pol.min_stop_room_fraction:
+            frac, price, side = room
+            raise intake.IdeaFiltered(
+                "TOO_CLOSE_TO_STOP",
+                f"The {side} {price} is already past the stop-loss {c.get('stop_loss')}." if frac <= 0 else
+                f"The {side} {price} leaves only {frac * 100:.0f}% of the stop distance before the stop-loss "
+                f"{c.get('stop_loss')} (minimum {pol.min_stop_room_fraction * 100:.0f}%). The setup is close to failing.")
         if pol.max_ideas_per_day:
             taken = self.ideas_taken_today(pol.day_timezone)
             if taken >= pol.max_ideas_per_day:
                 raise intake.IdeaFiltered("DAILY_LIMIT", f"{taken} ideas already sent today; the limit is {pol.max_ideas_per_day} "
                                                          f"a day ({pol.day_timezone}).")
+
+    def _stop_room(self, c: dict[str, Any]) -> tuple[Decimal, Decimal, str] | None:
+        """How much of the stop distance (entry zone mid-point to stop-loss) is left between the current price and the
+        stop-loss: 1 = price at the entry, above 1 = not reached yet, 0 or less = at or past the stop. Same side as Module 09
+        (ask for a BUY, bid for a SELL). None when there is no price source or no fresh price."""
+        if self.prices is None:
+            return None
+        lo, hi, sl = D(c.get("entry_low")), D(c.get("entry_high")), D(c.get("stop_loss"))
+        if lo is None or hi is None or sl is None:
+            return None
+        entry = (lo + hi) / 2
+        buy = str(c.get("direction") or "").lower() in ("buy", "long")
+        dist = (entry - sl) if buy else (sl - entry)
+        if dist <= 0:
+            return None
+        now = self.now()
+        max_age = self.policy_obj().review.market_data_max_age_seconds
+        try:
+            q = self.prices.current(c["symbol"], now, max_age, False)
+        except Exception:  # noqa: BLE001 - no price: not held back here; the price checks on the open request still apply
+            return None
+        if q is None or (now - q["at"]).total_seconds() > max_age:
+            return None
+        side = "ask" if buy else "bid"
+        price = D(q[side])
+        if price is None:
+            return None
+        return ((price - sl) if buy else (sl - price)) / dist, price, side
 
     def ideas_taken_today(self, zone: str = "UTC") -> int:
         """Module 05 ideas that became approval requests since the start of today in ``zone`` (one per idea, whatever the
