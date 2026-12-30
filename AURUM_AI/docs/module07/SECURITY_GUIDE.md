@@ -54,7 +54,16 @@ the workflow.
 sessions). The dashboard's user endpoints (`/auth/users`) need `users:manage` and a signed-in person (never a service
 token), CSRF, and are rate limited; an administrator who is limited to some accounts can only create or change logins
 inside those accounts and can never grant "every account", so neither administrator can take over the other's account.
-Passwords are checked for strength, stored only as PBKDF2 hashes and never returned or logged. Requests, positions, Module 09
+Passwords are checked for strength, stored only as PBKDF2 hashes and never returned or logged.
+
+**Changing your own login.** Settings > Security > "Username and password" (`POST /auth/me/login`) lets a signed-in
+person (never a service token) set a new username, display name and/or password. It needs the current password (a
+wrong one counts toward the sign-in lockout), CSRF, and is limited to 5 attempts a minute. The password in use
+afterwards must pass the strength check against the new username. The login keeps its id, so its role, account scope,
+approval history and Telegram link stay with it (past records keep the old name as text). Every session of the login
+ends, so the person signs in again. If the new password is lost, an operator resets it with
+`python -m aurum.cli users reset-password <new name>`.
+ Requests, positions, Module 09
 execution requests, discrepancies and the live execution account for other accounts are hidden from them, and their
 decisions on those accounts are refused. A person with an account scope may only set or reset an `account` kill switch
 for one of their own accounts, never a global or symbol one, because that would stop the other person's trading. A user

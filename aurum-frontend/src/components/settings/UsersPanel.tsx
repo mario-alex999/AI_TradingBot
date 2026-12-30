@@ -158,7 +158,7 @@ export function UsersPanel() {
       </SettingRow>
       <SettingRow
         title="Create a login"
-        description="The password is sent once to the backend and stored only as a hash. Disable, re-enable or reset a password with python -m aurum.cli users."
+        description="The password is sent once to the backend and stored only as a hash. People change their own username or password in Settings > Security. Disable, re-enable or reset someone else's password with python -m aurum.cli users."
       >
         <CreateForm ownScope={you.accountScope} />
       </SettingRow>

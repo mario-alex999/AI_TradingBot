@@ -151,6 +151,59 @@ class AuthService:
             u.failed_logins, u.locked_until = 0, None
             self._revoke_all(s, u.id, "password_changed")
 
+    def change_own_login(self, user_id: str, current_password: str, *, username: str | None = None,
+                         display_name: str | None = None, new_password: str | None = None) -> dict[str, Any]:
+        """A signed-in person renames their own login and/or sets a new password, proving it with the current password.
+
+        The login keeps its id, so its role, account limit, approvals, settings and Telegram link stay attached. A wrong
+        current password counts as a failed sign-in (same lockout). Every session of the login ends on success, so the
+        person signs in again with the new name and password."""
+        now = self.clock()
+        failure: AuthError | None = None
+        with session_scope(self.engine) as s:
+            u = s.get(User, user_id)
+            if u is None or not u.is_active:
+                raise AuthError(404, "USER_NOT_FOUND", "Your login no longer exists.")
+            if u.locked_until is not None and u.locked_until > now:
+                raise AuthError(423, "ACCOUNT_LOCKED", "Too many wrong passwords. Try again later.")
+            if not passwords.verify_password(current_password or "", u.password_hash):
+                u.failed_logins += 1
+                if u.failed_logins >= self.max_failed:
+                    u.locked_until, u.failed_logins = now + self.lockout, 0
+                    log.warning("Account locked after wrong current passwords", extra={"username": u.username})
+                failure = AuthError(403, "WRONG_PASSWORD", "Your current password is incorrect.")
+            else:
+                new_name = username.strip().lower() if username and username.strip() else u.username
+                if not USERNAME.match(new_name):
+                    raise AuthError(422, "INVALID_USERNAME",
+                                    "Usernames are 3-64 characters: letters, digits, dot, dash, underscore.")
+                if new_name != u.username and s.execute(select(User.id).where(User.username == new_name)).first():
+                    raise AuthError(409, "USERNAME_TAKEN", "That username already exists.")
+                name = display_name.strip()[:128] if display_name and display_name.strip() else None
+                if new_name == u.username and not new_password and (name is None or name == u.display_name):
+                    raise AuthError(422, "NOTHING_TO_CHANGE", "Enter a new username, display name or password.")
+                try:     # the password that will be used from now on must not contain the (new) username
+                    passwords.check_strength(new_password if new_password else current_password, new_name)
+                except passwords.WeakPassword as exc:
+                    raise AuthError(422, "WEAK_PASSWORD",
+                                    str(exc) if new_password else f"Your current password does not fit the new username: "
+                                                                  f"{exc} Set a new password as well.") from exc
+                old = u.username
+                if new_name != old:
+                    u.username = new_name
+                    if name is None and u.display_name in (old, old.capitalize()):
+                        name = username.strip()[:128]           # "admin" -> "Mario" follows the rename
+                if name is not None:
+                    u.display_name = name
+                if new_password:
+                    u.password_hash, u.password_changed_at = passwords.hash_password(new_password, self.iterations), now
+                u.failed_logins, u.locked_until, u.updated_at = 0, None, now
+                self._revoke_all(s, u.id, "login_changed")
+                log.info("login %s changed by its owner%s%s", old, f": renamed to {new_name}" if new_name != old else "",
+                         ", new password" if new_password else "")
+                return _user_row(u)
+        raise failure
+
     def has_users(self) -> bool:
         with session_scope(self.engine) as s:
             return s.execute(select(User.id).limit(1)).first() is not None

@@ -246,6 +246,7 @@ There are 35 suites with 215 tests (`src/test`), run in jsdom. Lightweight Chart
 - **Services:** error normalisation, demo/live switching, no fabricated account or signal data, no silent fallback, and tolerant `/health` parsing.
 - **Telegram:** Settings > Notifications makes a one-time bot link naming your account, shows a linked chat and unlinks it (`telegram.test.tsx`).
 - **Users:** the Settings > Users tab is hidden without `users:manage`, creates a login with its account, limits another login, and a limited administrator must pick an account and cannot grant every account (`users.test.tsx`).
+- **Your own login:** Settings > Security > Username and password sends the new username, display name and password with the current one, refuses mismatched new passwords, and signs out afterwards (`ownLogin.test.tsx`).
 - **Utilities:** indicator maths, DST-correct London and New York sessions, overlaps, FX market hours, formatting, position sizing and COT derivations.
 
 ---
