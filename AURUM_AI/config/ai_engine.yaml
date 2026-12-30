@@ -28,6 +28,11 @@ gates:
   timeframe_agreement:
     enabled: true
     timeframes: [D1, H4, H1, M15]
+  # Expected value of the idea's kind (entry timeframe + market condition) from earlier outcomes. Record only: it never
+  # blocks, it notes whether it would have. Blocking is the owner's decision.
+  expected_value:
+    mode: record
+    min_samples: 5
   # Pairs that move together count as one exposure in the account-risk and duplication checks.
   correlation_groups:
     - [EURUSD, GBPUSD]

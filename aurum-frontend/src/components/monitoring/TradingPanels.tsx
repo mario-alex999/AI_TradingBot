@@ -29,6 +29,7 @@ import {
 } from '@/types/monitoring';
 import { DataBadge, EnvBadge, Notes, SampleNote, Section } from './Shared';
 import { label, na, pct, rr, signed, toneOf } from './format';
+import { winRangeLabel } from '@/utils/winRange';
 
 const dayTick = (iso: string) => formatInZone(iso, 'UTC', { day: '2-digit', month: 'short' });
 const when = (iso: string | null | undefined) => <span className="num text-xs text-ink-muted">{iso ? formatDateTime(iso) : '—'}</span>;
@@ -56,7 +57,7 @@ export function OverviewPanel({ f }: { f: AnalyticsFilters }) {
             <section aria-label="Key results" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
               <MetricCard label="Net profit" value={signed(c.netProfit)} tone={toneOf(c.netProfit)} info="Realised result of closed trades, after swap, commission and fees, as the broker reported it." />
               <MetricCard label="Net R" value={rr(c.netR)} tone={toneOf(c.netR)} info="Sum of R multiples: each trade's result divided by the risk a person approved in Module 07." />
-              <MetricCard label="Win rate" value={pct(c.winRate)} info="Winning trades / completed trades. Breakeven trades count in the total." />
+              <MetricCard label="Win rate" value={pct(c.winRate)} hint={winRangeLabel(c.winRate, c.completedTrades) ? `likely ${winRangeLabel(c.winRate, c.completedTrades)}` : undefined} info="Winning trades / completed trades. Breakeven trades count in the total. The range below is where the true win rate likely lies (95%), given how few trades there are." />
               <MetricCard label="Profit factor" value={na(c.profitFactor)} info="Gross profit / gross loss." />
               <MetricCard label="Expectancy" value={rr(c.expectancyR)} hint={c.expectancy == null ? undefined : `${signed(c.expectancy)} per trade`} />
               <MetricCard label="Completed trades" value={String(c.completedTrades)} />

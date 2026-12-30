@@ -18,6 +18,7 @@ import { demoProfile } from '@/mocks/market';
 import type { ReviewAction } from '@/types/decision';
 import type { OutcomeState, SignalStatus, TradeSignal } from '@/types/trading';
 import { isRecommended, scoreboard, type ScoreScope } from '@/utils/signalScore';
+import { winRangeLabel } from '@/utils/winRange';
 
 export default function AISignalsPage() {
   const q = useSignals();
@@ -124,13 +125,18 @@ export default function AISignalsPage() {
           <span className="ml-auto text-ink-muted">
             Win rate{' '}
             <span className="num text-ink">{tally.winRate == null ? '—' : `${tally.winRate}%`}</span>{' '}
+            {tally.winRate != null && (
+              <span className="text-neutral" data-testid="win-range" title="95% range for the true win rate, given how few ideas there are">
+                (likely {winRangeLabel(tally.winRate, tally.wins + tally.losses)}){' '}
+              </span>
+            )}
             <span className="text-neutral">
               ({tally.wins} TP / {tally.losses} SL, <span className="num">{tally.totalR > 0 ? '+' : ''}{tally.totalR}R</span>, hypothetical)
             </span>
             <span className="block text-2xs text-neutral" data-testid="band-split">
-              Recommended A/B: {bands.rec.ideas} ideas, {bands.rec.winRate == null ? '—' : `${bands.rec.winRate}%`} win,{' '}
+              Recommended A/B: {bands.rec.ideas} ideas, {bands.rec.winRate == null ? '—' : `${bands.rec.winRate}% (${winRangeLabel(bands.rec.winRate, bands.rec.wins + bands.rec.losses)})`} win,{' '}
               <span className="num">{bands.rec.totalR > 0 ? '+' : ''}{bands.rec.totalR}R</span> · Research C/D and rejected:{' '}
-              {bands.research.ideas} ideas, {bands.research.winRate == null ? '—' : `${bands.research.winRate}%`} win,{' '}
+              {bands.research.ideas} ideas, {bands.research.winRate == null ? '—' : `${bands.research.winRate}% (${winRangeLabel(bands.research.winRate, bands.research.wins + bands.research.losses)})`} win,{' '}
               <span className="num">{bands.research.totalR > 0 ? '+' : ''}{bands.research.totalR}R</span>
             </span>
             <span className="block text-2xs text-neutral" data-testid="score-basis">

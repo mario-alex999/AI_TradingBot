@@ -129,7 +129,7 @@ class DecisionService:
         now = self.now()
         t = utc(as_of) if as_of else now
         self.expire_stale(now)
-        ctx = self.builder.build(symbol, t)
+        ctx = self._with_history(self.builder.build(symbol, t))
         found, skipped = generate(ctx, self.cfg, None, timeframes)
         scored, dropped = select_candidates(ctx, self.cfg, None, timeframes) if found else ([], [])
         skipped = [*skipped, *dropped]
@@ -245,7 +245,7 @@ class DecisionService:
         if row["expires_at"] <= now:
             self.repo.move(uid, "expired", "system", "Expired before approval.", now)
             raise ApprovalBlocked("This candidate has expired.")
-        ctx = self.builder.build(row["symbol"], now)
+        ctx = self._with_history(self.builder.build(row["symbol"], now))
         pending = [{"symbol": a["symbol"], "direction": a["direction"], "key": a["idempotent_key"]} for a in self.repo.active(row["symbol"])]
         gates = run_gates(ctx, self._as_candidate(row, now), self.cfg, pending)
         self.repo.replace_gates(uid, gates, now)
@@ -290,6 +290,16 @@ class DecisionService:
                 self.repo.move(row["candidate_uid"], "expired", "system", reason, t)
                 moved += 1
         return moved
+
+    def _with_history(self, ctx: DecisionContext) -> DecisionContext:
+        """Attach the expected value of each idea kind from earlier outcomes (record-only gate ``expected_value``)."""
+        if self.cfg.gates["expected_value"]["mode"] != "off":
+            from .expected_value import kind_stats
+            try:
+                ctx.outcome_stats = kind_stats(self.repo.kind_outcomes())
+            except Exception:                    # the record-only check must never stop a run
+                log.warning("Expected-value history could not be read.", exc_info=True)
+        return ctx
 
     def _last_close(self, symbol: str, t: datetime) -> float | None:
         df = self.technical.candles.load_candles(symbol, self.cfg.outcomes["candle_timeframe"])

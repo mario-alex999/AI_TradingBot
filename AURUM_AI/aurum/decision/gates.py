@@ -188,6 +188,27 @@ def timeframe_agreement(ctx: DecisionContext, c: Candidate, cfg: DecisionConfig,
     return GateResult("timeframe_agreement", PASS, {**evidence, "reason": f"{', '.join(checked)} are all {want}."}, limit)
 
 
+def expected_value(ctx: DecisionContext, c: Candidate, cfg: DecisionConfig, active: Iterable[Any]) -> GateResult:
+    """Record-only (see aurum/decision/expected_value.py): always passes, and says whether earlier ideas of the same kind
+    (entry timeframe and market condition) lost on average, so the rule can be judged before it may block anything."""
+    from aurum.decision.expected_value import kind_of
+    g = cfg.gates["expected_value"]
+    kind = kind_of(c.timeframe, c.market_condition)
+    limit = {"mode": g["mode"], "min_samples": g["min_samples"]}
+    if g["mode"] == "off":
+        return GateResult("expected_value", PASS, {"kind": kind, "reason": "Check switched off."}, limit)
+    stats = (ctx.outcome_stats or {}).get(kind)
+    if not stats or stats["n"] < g["min_samples"]:
+        n = stats["n"] if stats else 0
+        return GateResult("expected_value", PASS, {"kind": kind, "history": stats, "would_block": False,
+                                                    "reason": f"Only {n} earlier triggered ideas of this kind; needs {g['min_samples']}."}, limit)
+    would_block = stats["mean_r"] <= 0
+    reason = (f"Earlier {kind} ideas averaged {stats['mean_r']:+.2f}R over {stats['n']} trades "
+              f"(win rate {stats['win_rate']:.0f}%, 95% range {stats['win_low']:.0f}-{stats['win_high']:.0f}%); "
+              + ("would block (record only)." if would_block else "would keep."))
+    return GateResult("expected_value", PASS, {"kind": kind, "history": stats, "would_block": would_block, "reason": reason}, limit)
+
+
 def account_risk(ctx: DecisionContext, c: Candidate, cfg: DecisionConfig, active: Iterable[Any]) -> GateResult:
     a = ctx.account
     limits = a.get("limits") or {}
@@ -235,7 +256,8 @@ def cot(ctx: DecisionContext, c: Candidate, cfg: DecisionConfig, active: Iterabl
     return GateResult("cot", PASS, evidence)
 
 
-GATES = (data_quality, event_risk, market_open, spread_volatility, risk_reward_gate, structure_conflict, timeframe_agreement, account_risk,
+GATES = (data_quality, event_risk, market_open, spread_volatility, risk_reward_gate, structure_conflict, timeframe_agreement, expected_value,
+         account_risk,
          duplication, cot)
 
 

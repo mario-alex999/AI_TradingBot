@@ -66,6 +66,8 @@ DEFAULTS: dict[str, Any] = {
         "cot_oppose_warns": True,
         # Top-down check: every timeframe from the highest down to the idea's own must point the idea's way.
         "timeframe_agreement": {"enabled": True, "timeframes": ["D1", "H4", "H1", "M15"]},
+        # Expected value of the idea's kind from earlier outcomes. "record" only notes would-block; "off" skips it.
+        "expected_value": {"mode": "record", "min_samples": 5},
     },
     "score": {
         "weights": {"setup_quality": 30.0, "htf_alignment": 20.0, "session_fit": 15.0, "liquidity_context": 15.0,
@@ -162,6 +164,8 @@ def build_config(overrides: dict[str, Any] | None = None) -> DecisionConfig:
         raise DecisionConfigError("levels.min_stop_atr must be at least 0 and below levels.max_stop_atr")
     if data["gates"]["min_rr"] <= 0:
         raise DecisionConfigError("gates.min_rr must be positive")
+    if data["gates"]["expected_value"]["mode"] not in ("record", "off"):
+        raise DecisionConfigError("gates.expected_value.mode must be record or off (blocking needs the owner's decision)")
     agreement = data["gates"]["timeframe_agreement"]
     if not agreement["timeframes"] or not set(agreement["timeframes"]) <= set(TIMEFRAME_SECONDS):
         raise DecisionConfigError("gates.timeframe_agreement.timeframes must list known timeframes")
