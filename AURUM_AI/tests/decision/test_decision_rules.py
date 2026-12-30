@@ -466,6 +466,32 @@ def test_timeframe_agreement_needs_every_frame_down_to_the_ideas_own():
     assert timeframe_agreement(ctx, candidate(), off, []).result == PASS
 
 
+def test_expected_value_only_records_what_it_would_block():
+    from aurum.decision.expected_value import kind_stats
+    from aurum.decision.gates import expected_value
+    losing = [{"timeframe": "H1", "market_condition": "TRENDING", "r_multiple": -1.0, "result": "sl"}] * 5
+    ctx = context()
+    ctx.outcome_stats = kind_stats(losing)
+    r = expected_value(ctx, candidate(), CFG, [])
+    assert r.result == PASS and r.evidence["would_block"] is True and r.evidence["history"]["mean_r"] == -1.0
+    ctx.outcome_stats = kind_stats(losing[:4])                                     # too few to judge
+    assert expected_value(ctx, candidate(), CFG, []).evidence["would_block"] is False
+    winning = [{"timeframe": "H1", "market_condition": "TRENDING", "r_multiple": 3.0, "result": "tp"}] * 2 + losing[:3]
+    ctx.outcome_stats = kind_stats(winning)
+    assert expected_value(ctx, candidate(), CFG, []).evidence["would_block"] is False      # +0.6R on average
+    with pytest.raises(DecisionConfigError):
+        build_config({"gates": {"expected_value": {"mode": "block"}}})
+
+
+def test_wilson_range_is_honest_on_small_samples():
+    from aurum.decision.expected_value import summarize, wilson
+    low, high = wilson(16, 58)
+    assert round(low * 100) == 18 and round(high * 100) == 40
+    assert wilson(0, 0) is None
+    s = summarize([3.0, -1.0, -1.0, -1.0], 1)
+    assert s["mean_r"] == 0.0 and s["win_rate"] == 25.0 and s["win_low"] < 5 and s["win_high"] > 65 and s["mean_r_low"] < 0 < s["mean_r_high"]
+
+
 def test_timeframe_agreement_rejects_unknown_timeframes():
     with pytest.raises(DecisionConfigError):
         build_config({"gates": {"timeframe_agreement": {"timeframes": ["D2"]}}})
@@ -502,9 +528,9 @@ def test_cot_only_ever_warns():
     assert cot(context(cot={"available": False, "reason": "none"}), c, CFG, []).result == WARN
 
 
-def test_run_gates_checks_all_ten_and_reports_the_first_failure():
+def test_run_gates_checks_all_eleven_and_reports_the_first_failure():
     results = run_gates(context(intelligence=intel(state="RELEASE_WINDOW", regime="VERY_HIGH")), candidate(), CFG)
-    assert len(results) == 10 and first_failure(results) == "event_risk"
+    assert len(results) == 11 and first_failure(results) == "event_risk"
     assert first_failure(run_gates(context(), candidate(), CFG)) is None
     assert confidence_cap(run_gates(context(intelligence=intel(state="UNKNOWN")), candidate(), CFG)) == 60.0
 

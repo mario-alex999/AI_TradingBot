@@ -38,7 +38,7 @@ def test_run_publishes_a_candidate_with_its_dossier(tmp_path):
     s = first(svc)
     d = svc.dossier(s["id"])
     assert s["status"] == "new" and s["instrument"] == "EURUSD" and s["evidence"]
-    assert len(d["gates"]) == 10 and d["evidence_detail"] and d["status_history"][0]["to"] == "new"
+    assert len(d["gates"]) == 11 and d["evidence_detail"] and d["status_history"][0]["to"] == "new"
     assert d["disclaimer"] == DISCLAIMER and d["ai_review"]["status"] == "unavailable"
     assert d["suggested_volume"] > 0 and d["availability"]
 
@@ -53,7 +53,7 @@ def test_repeated_runs_update_the_same_candidate(tmp_path):
     svc, _ = service(tmp_path)
     ids = {first(svc)["id"] for _ in range(3)}
     assert len(ids) == 1 and len(svc.signals()) == 1      # bos_continuation finds the same zone: one idea, one signal
-    assert len(svc.dossier(ids.pop())["gates"]) == 10
+    assert len(svc.dossier(ids.pop())["gates"]) == 11
 
 
 def test_a_blocking_gate_rejects_and_clearing_it_revives(tmp_path):

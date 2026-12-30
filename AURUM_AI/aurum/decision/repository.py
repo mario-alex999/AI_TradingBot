@@ -241,6 +241,14 @@ class DecisionRepository:
         with session_scope(self.engine) as s:
             return [{"template": t, "symbol": sym, "confidence": conf, "r_multiple": r, "result": res} for t, sym, conf, r, res in s.execute(q)]
 
+    def kind_outcomes(self) -> list[dict[str, Any]]:
+        """Triggered, finished ideas with their entry timeframe and market condition (for the expected-value check)."""
+        q = select(TradeCandidate.timeframe, TradeCandidate.market_condition, CandidateOutcome.r_multiple, CandidateOutcome.result).join(
+            CandidateOutcome, CandidateOutcome.candidate_uid == TradeCandidate.candidate_uid).where(
+            CandidateOutcome.filled.is_(True), CandidateOutcome.result != "open", CandidateOutcome.r_multiple.is_not(None))
+        with session_scope(self.engine) as s:
+            return [{"timeframe": tf, "market_condition": mc, "r_multiple": r, "result": res} for tf, mc, r, res in s.execute(q)]
+
     def outcome_rows(self) -> list[dict[str, Any]]:
         """Every candidate with its outcome (if labelled): the live performance records, by grade and template."""
         q = select(TradeCandidate.candidate_uid, TradeCandidate.symbol, TradeCandidate.template, TradeCandidate.direction,

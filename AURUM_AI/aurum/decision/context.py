@@ -34,6 +34,7 @@ class DecisionContext:
     input_hash: str = ""
     recent_quality: dict[str, dict[str, int]] = field(default_factory=dict)   # timeframe -> gaps, invalid
     cot_positioning: dict[str, Any] = field(default_factory=lambda: {"available": False, "reason": "Not requested."})
+    outcome_stats: dict[str, dict[str, Any]] = field(default_factory=dict)   # idea kind -> expected_value.summarize
 
     @property
     def consensus(self) -> str | None:

@@ -99,3 +99,17 @@ target counted as a loss:
 * `outcomes.charge_spread` makes the labelled results include the spread.
 
 Thirteen trading days, one bearish phase, and only 3 closed real trades: leads, not proof.
+
+## Maths rules tested on 30 Dec 2026
+
+Both rules were learned from the 31 ideas before 17 Dec 2026 (stops of at least 6 spreads, spread charged, 1:3) and
+checked on the 81 later ones:
+
+| Rule | Later ideas kept | Net R per idea, kept | Net R per idea, removed | Result |
+|---|---|---|---|---|
+| Expected value of the kind (timeframe + market condition) above 0 | 34 | +0.29 | −0.27 | Added record-only as gate `expected_value` |
+| Stop at least 0.5 × the average candle range | 61 | −0.02 | −0.05 | Not added: no real difference |
+
+Each kind was learned from about 6 ideas, so the expected-value rule records what it would do and does not block yet.
+Win rates now carry a Wilson 95% range on the AI Signals page and the Monitoring overview: the best group so far, 28% of
+58 ideas at 1:3, could truly be anywhere from 18% to 40%, around the 27% break-even.

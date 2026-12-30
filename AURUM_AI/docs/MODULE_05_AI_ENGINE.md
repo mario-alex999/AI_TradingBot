@@ -41,7 +41,8 @@ labelling every 5 minutes (step `signal_outcomes`); elsewhere run `python -m aur
 Results are charged the spread (`outcomes.charge_spread`, on by default): a triggered idea's R is reduced by the median
 spread of the candles before it, divided by its risk, so a stop-out costs a little more than 1R and a target pays a little
 less than planned. Stored candles are bid prices, so without this every result looked better than a real trade.
-Outcomes labelled before 30 Dec 2026 were stored before this change and are not charged; only ideas still open are
+The AI Signals page shows each win rate with its Wilson 95% range ("likely 18–40%"), because with few ideas the true
+rate can be far from the one observed. Outcomes labelled before 30 Dec 2026 were stored before this change and are not charged; only ideas still open are
 relabelled.
 
 The same worker keeps a rolling strategy evaluation (step `strategy_evaluation`, `aurum/orchestration/agent_runs.py`):

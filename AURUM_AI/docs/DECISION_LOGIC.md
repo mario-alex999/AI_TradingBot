@@ -32,7 +32,7 @@ timeframes are usable. Timeframes do not need to be unanimous.
 ## Gates
 
 `data_quality`, `event_risk`, `market_open`, `spread_volatility`, `risk_reward`, `structure_conflict`,
-`timeframe_agreement`, `account_risk`, `duplication`, `cot`. A failed gate blocks approval. Warnings stay visible on the
+`timeframe_agreement`, `expected_value`, `account_risk`, `duplication`, `cot`. A failed gate blocks approval. Warnings stay visible on the
 candidate.
 
 `timeframe_agreement` is the top-down check before any signal (`gates.timeframe_agreement`, on by default). The external
@@ -40,6 +40,18 @@ structure of every timeframe from D1 down to the idea's own timeframe must point
 idea, and M15 as well for an M15 idea. A ranging, unknown or opposing timeframe blocks it, and the gate's evidence lists
 each timeframe's bias. Set `enabled: false` to switch it off, or change `timeframes`. It blocks most reversal setups,
 which by nature trade against a higher timeframe.
+
+`expected_value` is record-only (`gates.expected_value.mode: record`): it never blocks. It looks up the idea's kind (entry
+timeframe and market condition, for example `M15/TRENDING`) in the labelled outcomes of earlier triggered ideas and
+stores their average result in R with a 95% range, the win rate with its Wilson 95% range, and `would_block` (true when
+the kind has at least `min_samples` trades, default 5, and averaged 0R or less). Whether it may block live ideas is the
+owner's decision; until then, compare the ideas it would have kept and blocked:
+
+```sql
+select g.evidence->>'would_block' as would_block, count(*) as ideas, round(avg(o.r_multiple)::numeric, 2) as avg_r
+from candidate_gate_results g join candidate_outcomes o using (candidate_uid)
+where g.gate = 'expected_value' and o.filled and o.result <> 'open' group by 1;
+```
 
 `spread_volatility` fails when the stop is closer than `gates.min_stop_spread_multiple` spreads (default 6, before
 30 Dec 2026 it was 3). In the replay of 168 filled ideas from 16 Nov to 30 Dec 2026, the 60 ideas with stops under six
