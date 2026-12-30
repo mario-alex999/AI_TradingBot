@@ -69,6 +69,8 @@ export interface RiskAccount {
   periods: Partial<Record<'day' | 'week' | 'month', PeriodLoss>>;
   consecutiveLosses: number;
   maxConsecutiveLosses: number;
+  /** True when a person released this streak's lock; it then no longer counts against the limit. */
+  streakAcknowledged?: boolean;
   streakTrades: StreakTrade[];
   recentResults: StreakTrade[];
   tradesToday: number;

@@ -607,12 +607,16 @@ class RiskEngine:
         a = self._account(cfg, now)
         with self.repo.read() as s:
             locks = self.repo.active_locks(s, now)
-        overall = ("DATA_UNAVAILABLE" if not a.usable else "BLOCKED" if locks else self._limit_status(a, cfg))
+            # A streak whose lock a person released no longer counts against the limit (as in assess); display only.
+            acknowledged = bool(a.consecutive_losses) and streak_fingerprint(a.streak_trade_ids) in self.repo.acknowledged_streaks(s)
+        overall = ("DATA_UNAVAILABLE" if not a.usable else "BLOCKED" if locks
+                   else self._limit_status(a, cfg, streak_acknowledged=acknowledged))
         return jsonable({"overall_status": overall, "config_version": version, "profile": meta.get("profile"),
-                         "active_locks": len(locks), **self.account_view(a, cfg), "computed_at": now})
+                         "active_locks": len(locks), **self.account_view(a, cfg), "streak_acknowledged": acknowledged,
+                         "computed_at": now})
 
     @staticmethod
-    def _limit_status(a: AccountRisk, cfg: RiskConfig) -> str:
+    def _limit_status(a: AccountRisk, cfg: RiskConfig, streak_acknowledged: bool = False) -> str:
         hits = []
         for k, lim in (("day", cfg.max_daily_loss_pct), ("week", cfg.max_weekly_loss_pct), ("month", cfg.max_monthly_loss_pct)):
             p = a.periods.get(k)
@@ -621,7 +625,8 @@ class RiskEngine:
             hits.append(p.loss_pct / D(lim))
         if a.drawdown_pct is not None:
             hits.append(a.drawdown_pct / D(cfg.max_drawdown_pct))
-        hits.append(D(a.consecutive_losses) / D(cfg.max_consecutive_losses))
+        if not streak_acknowledged:
+            hits.append(D(a.consecutive_losses) / D(cfg.max_consecutive_losses))
         worst = max(hits) if hits else D(0)
         return "BLOCKED" if worst >= 1 else "WARNING" if worst >= D("0.75") else "WITHIN_LIMITS"
 

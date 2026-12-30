@@ -50,7 +50,7 @@ One later run took 357 s because it overlapped the full backend suite while the 
 **Scenarios (45).** These are the 30 scenarios required by the specification, plus 15 more:
 - normal approval; missing stop; stop on the wrong side; take-profit on the wrong side; off-tick prices;
 - stop inside the broker level; poor R:R after costs; risk above maximum; minimum lot over budget;
-- daily, weekly and monthly loss limits; drawdown; consecutive losses (locks and acknowledgement);
+- daily, weekly and monthly loss limits; drawdown; consecutive losses (locks and acknowledgement, and the account status no longer reporting BLOCKED once the streak is released);
 - trades per day; margin; open positions; total, per-symbol, asset-class and correlated risk;
 - unreliable correlation; same direction; duplicate idea; market closed; stale quote; wide spread;
 - high-impact event; extreme volatility; session restriction;
