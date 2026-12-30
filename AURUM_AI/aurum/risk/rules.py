@@ -637,8 +637,10 @@ LOCKING_RULES = {"R030": "daily_loss", "R031": "weekly_loss", "R032": "monthly_l
 
 def evaluate(ctx: AssessmentContext) -> list[RuleResult]:
     out = []
+    snap = getattr(ctx.account, "snapshot", None)
+    login = getattr(snap, "login", None) if snap is not None else None
     for rule in RULES:
-        override = ctx.cfg.rule_override(rule.rule_id)
+        override = ctx.cfg.rule_override(rule.rule_id, login)
         thresholds = rule.thresholds(ctx.cfg)
         if override.get("enabled") is False and rule.rule_id not in NOT_DISABLEABLE:
             out.append(RuleResult(rule.rule_id, rule.name, rule.category, rule.severity, "skipped", "DISABLED",

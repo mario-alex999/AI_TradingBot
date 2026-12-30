@@ -113,6 +113,20 @@ def test_config_get_put_versioning_and_audit(api):
     assert [a["action"] for a in audit][:2] == ["config.updated", "config.updated"] and audit[0]["actor"] == "Test Officer"
 
 
+def test_account_rules_round_trip(api):
+    c, _ = api
+    body = {"baseVersion": 1, "reason": "trade the whole day on my account",
+            "changes": {"accountRules": {"492093735": {"R035": {"enabled": False}, "R030": {"enabled": False}}}}}
+    first = c.put("/api/v1/risk/config", json=body, headers=KEY)
+    assert first.status_code == 409 and "account_rules.492093735.R035: disabled" in first.json()["error"]["message"]
+    r = c.put("/api/v1/risk/config", json={**body, "acknowledgeWeakening": True}, headers=KEY)
+    assert r.status_code == 200, r.text
+    assert r.json()["config"]["accountRules"] == {"492093735": {"R035": {"enabled": False}, "R030": {"enabled": False}}}
+    bad = c.put("/api/v1/risk/config", json={"baseVersion": 2, "reason": "not allowed", "acknowledgeWeakening": True,
+                                             "changes": {"accountRules": {"492093735": {"R060": {"enabled": False}}}}}, headers=KEY)
+    assert bad.status_code == 422
+
+
 def test_profile_switch(api):
     c, _ = api
     r = c.put("/api/v1/risk/config", json={"baseVersion": 1, "reason": "go conservative", "profile": "conservative"}, headers=KEY)

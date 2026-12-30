@@ -176,6 +176,34 @@ describe('Module 06 risk dashboard', () => {
     expect(bodies[1]).toMatchObject({ acknowledgeWeakening: true, changes: { maxDailyLossPct: 5 } });
   });
 
+  it('switches loss locks off for one account only, with the weakening confirmation', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    mockApi({
+      ...BASE,
+      'PUT /risk/config': (c: Cfg) => {
+        const b = JSON.parse(c.data ?? '{}');
+        bodies.push(b);
+        return b.acknowledgeWeakening
+          ? { status: 200, data: { ...CONFIG, version: 4 } }
+          : { status: 409, data: { error: { code: 'WEAKENING_NOT_ACKNOWLEDGED', message: 'Loosens account_rules.492093735.R035: disabled' } } };
+      },
+    });
+    act(() => useAdminKeyStore.getState().setKey('secret'));
+    renderWithProviders(<RiskManagementPage />, { mock: false });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
+    fireEvent.change(await screen.findByLabelText('MT5 account'), { target: { value: '492093735' } });
+    fireEvent.click(screen.getByLabelText(/Turn off losing streak lock/));
+    fireEvent.click(screen.getByLabelText(/Turn off daily loss lock/));
+    fireEvent.change(screen.getByLabelText(/Reason for this account/), { target: { value: 'Trade all five ideas' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save for this account' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Loosen limits' }));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[0]).toEqual({
+      baseVersion: 3, reason: 'Trade all five ideas',
+      changes: { accountRules: { '492093735': { R035: { enabled: false }, R030: { enabled: false }, R031: { enabled: true }, R032: { enabled: true }, R033: { enabled: true } } } },
+    });
+  });
+
   it('keeps settings read-only without the admin key', async () => {
     mockApi(BASE);
     renderWithProviders(<RiskManagementPage />, { mock: false });

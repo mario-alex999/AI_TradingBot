@@ -113,3 +113,6 @@ base:
     blocked_weekdays: []               # 0=Mon .. 6=Sun, in the trading_day time zone
   data_unavailable_policy: review      # market-condition inputs that cannot be evaluated: review | block
   rules: {}                            # per-rule overrides, e.g. {R030: {enabled: false}}
+  account_rules: {}                    # loss limits off for ONE MT5 login only, e.g. {"492093735": {R035: {enabled: false}}};
+                                       # only R030-R033 and R035, only "enabled"; set from Risk > Settings
+

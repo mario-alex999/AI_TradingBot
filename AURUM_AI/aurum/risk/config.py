@@ -85,6 +85,10 @@ class SessionPolicy(BaseModel):
         return sorted(set(v))
 
 
+# Loss-limit rules a person may switch off for one account (daily, weekly, monthly loss, drawdown, consecutive losses).
+ACCOUNT_SWITCHABLE = frozenset({"R030", "R031", "R032", "R033", "R035"})
+
+
 class RiskConfig(BaseModel):
     """One complete, validated configuration. Unknown keys are rejected so a typo can never silently disable a limit."""
     model_config = ConfigDict(extra="forbid")
@@ -137,6 +141,22 @@ class RiskConfig(BaseModel):
     sessions: SessionPolicy = SessionPolicy()
     data_unavailable_policy: Literal["review", "block"] = "review"
     rules: dict[str, dict[str, Any]] = {}
+    # Per-account switches, keyed by MT5 login: only {"enabled": false} is allowed, and only for the loss-limit rules in
+    # ACCOUNT_SWITCHABLE, so one person can trade a losing day freely without changing another person's account.
+    account_rules: dict[str, dict[str, dict[str, bool]]] = {}
+
+    @field_validator("account_rules")
+    @classmethod
+    def _account_rules(cls, v: dict[str, dict[str, dict[str, bool]]]) -> dict[str, dict[str, dict[str, bool]]]:
+        for login, rules in v.items():
+            if not str(login).isdigit():
+                raise ValueError(f"account_rules keys must be MT5 logins (digits), got {login!r}")
+            for rid, ov in rules.items():
+                if rid not in ACCOUNT_SWITCHABLE:
+                    raise ValueError(f"{rid} cannot be switched per account (allowed: {', '.join(sorted(ACCOUNT_SWITCHABLE))})")
+                if set(ov) - {"enabled"}:
+                    raise ValueError(f"account_rules.{login}.{rid} may only set 'enabled'")
+        return v
 
     @field_validator("max_slippage_points", "commission_per_lot", "max_spread_points")
     @classmethod
@@ -164,8 +184,14 @@ class RiskConfig(BaseModel):
     def per_symbol(self, table: dict[str, float], symbol: str) -> float | None:
         return table.get(symbol, table.get("default"))
 
-    def rule_override(self, rule_id: str) -> dict[str, Any]:
-        return self.rules.get(rule_id) or {}
+    def rule_override(self, rule_id: str, login: int | str | None = None) -> dict[str, Any]:
+        base = dict(self.rules.get(rule_id) or {})
+        if login is not None:
+            base.update((self.account_rules.get(str(login)) or {}).get(rule_id) or {})
+        return base
+
+    def account_rule_off(self, rule_id: str, login: int | str | None) -> bool:
+        return login is not None and (self.account_rules.get(str(login)) or {}).get(rule_id, {}).get("enabled", True) is False
 
     def fingerprint(self) -> str:
         return hashlib.sha256(json.dumps(self.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()[:32]
@@ -261,6 +287,10 @@ def weakened_fields(old: RiskConfig, new: RiskConfig) -> list[str]:
     for rid in set(old.rules) | set(new.rules):
         if old.rule_override(rid).get("enabled", True) and not new.rule_override(rid).get("enabled", True):
             out.append(f"rules.{rid}: disabled")
+    for login in set(old.account_rules) | set(new.account_rules):
+        for rid in ACCOUNT_SWITCHABLE:
+            if not old.account_rule_off(rid, login) and new.account_rule_off(rid, login):
+                out.append(f"account_rules.{login}.{rid}: disabled")
     if old.loss_basis != new.loss_basis:
         out.append(f"loss_basis: {old.loss_basis} -> {new.loss_basis} (changes how losses are measured)")
     return out
