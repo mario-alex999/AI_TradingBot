@@ -766,7 +766,9 @@ class ExecutionService:
             checks["quote"] = {"ok": False, "detail": f"{age:.0f} s old"}
             raise _Wait(f"The {broker_symbol} price is {age:.0f} s old (market closed or feed stale).")
         price = q.ask if direction == "BUY" else q.bid
-        checks["quote"] = {"ok": True, "detail": f"bid {q.bid} ask {q.ask}, {age:.0f} s old"}
+        offset = getattr(broker, "clock_offset", None)
+        checks["quote"] = {"ok": True, "detail": f"bid {q.bid} ask {q.ask}, {age:.0f} s old"
+                           + (f" (broker clock {offset} ahead of UTC, corrected)" if offset else "")}
         sign = 1 if direction == "BUY" else -1
         if sign * (price - sl) <= 0:
             checks["price"] = {"ok": False, "detail": f"price {price} beyond stop-loss {sl}"}
@@ -783,7 +785,10 @@ class ExecutionService:
         stop_dist = abs(entry - sl)
         room = sign * (price - limit_price)            # > 0: the price still has to come to the entry
         market = False
-        if room < max(min_dist, spec.point):
+        # A limit order also needs at least one spread of room: with less, the price can reach the entry while the order
+        # travels, and the broker refuses it (TRADE_RETCODE_INVALID_PRICE, seen on 2026-12-28 with 0.5 points of room).
+        rest_gap = max(min_dist, spec.point, q.ask - q.bid)
+        if room < rest_gap:
             better = -room                             # > 0: the price is better than the entry by this much
             frac = Decimal(str(getattr(self.settings, "execution_market_entry_fraction", 0) or 0))
             cap = frac * stop_dist
@@ -800,7 +805,7 @@ class ExecutionService:
                        f"{better} {'better' if better > 0 else 'away'})")
                 checks["price"] = {"ok": False, "detail": f"price {price} is through the entry {limit_price} "
                                                           f"(a {direction} LIMIT needs the price {'above' if sign > 0 else 'below'} "
-                                                          f"{limit_price + sign * min_dist}){why}"}
+                                                          f"{limit_price + sign * rest_gap}){why}"}
                 raise _WaitForPrice(f"The price ({price}) is already through the approved entry ({limit_price}), so a "
                                     f"{direction} LIMIT cannot rest there{why}. Waiting for the price to move back.")
         else:

@@ -237,3 +237,44 @@ def test_history_orders_are_parsed():
     from datetime import UTC, datetime
     (h,) = broker(FakeMetaApi()).history_orders(datetime(2026, 12, 20, tzinfo=UTC), datetime(2026, 12, 21, tzinfo=UTC))
     assert h.order_id == "777" and h.state == "EXPIRED" and h.client_id == "AU0123456789ABCDEF"
+
+
+def test_a_broker_clock_ahead_of_utc_is_learnt_from_the_quote_and_added_to_the_expiry():
+    """2026-12-29: on one Exness demo server prices came 1 h ahead of UTC and an expiry sent in UTC was refused
+    (TRADE_RETCODE_INVALID_EXPIRATION). The quote time is corrected and the expiry is sent on the broker's clock."""
+    from datetime import UTC, datetime, timedelta
+    fake = FakeMetaApi()
+    inner = fake.__call__
+    ahead = datetime.now(UTC) + timedelta(hours=1, seconds=-2)
+
+    def answer(request):
+        if unquote(request.url.path).endswith("/symbols/XAUUSDm/current-price"):
+            return httpx.Response(200, json={"symbol": "XAUUSDm", "bid": 3616.181, "ask": 3616.381,
+                                             "time": ahead.isoformat().replace("+00:00", "Z")})
+        return inner(request)
+    b = MetaApiBroker(TOKEN, ACCOUNT, transport=httpx.MockTransport(answer))
+    b.connect()
+    q = b.quote("XAUUSDm")
+    assert b.clock_offset == timedelta(hours=1)
+    assert abs((datetime.now(UTC) - q.at).total_seconds() - 2) < 5          # about 2 s old, not 1 h in the future
+    b.send(TradeInstruction(action="SELL_LIMIT", symbol="XAUUSDm", client_id="AU_BC4653A6D2DD4F7_1", comment="AURUM",
+                            magic=909090, volume=Decimal("0.02"), stop_loss=Decimal("3625.302"),
+                            take_profit=Decimal("3589.916"), open_price=Decimal("3621.962"),
+                            expires_at=datetime(2026, 12, 29, 5, 4, 55, tzinfo=UTC)))
+    assert fake.posts[0]["expiration"] == {"type": "ORDER_TIME_SPECIFIED", "time": "2026-12-29T06:04:55.000Z"}
+
+
+def test_a_quote_on_utc_leaves_the_expiry_unchanged():
+    from datetime import UTC, datetime, timedelta
+    fake = FakeMetaApi()
+    inner = fake.__call__
+
+    def answer(request):
+        if unquote(request.url.path).endswith("/current-price"):
+            t = (datetime.now(UTC) - timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
+            return httpx.Response(200, json={"bid": 1.1, "ask": 1.1001, "time": t})
+        return inner(request)
+    b = MetaApiBroker(TOKEN, ACCOUNT, transport=httpx.MockTransport(answer))
+    b.connect()
+    b.quote("EURUSDm")
+    assert b.clock_offset == timedelta(0)
