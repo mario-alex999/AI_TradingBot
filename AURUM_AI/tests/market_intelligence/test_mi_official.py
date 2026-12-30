@@ -443,9 +443,52 @@ def test_fred_release_dates_stand_in_for_a_refused_bls_calendar(official_svc):
     make, clock = official_svc
     svc = make(fail={"bls.gov"})
     svc.refresh_calendar(2, 30)
+    svc.repo.update_source("bls_schedule", status="error", last_success_at=None)      # stored copy unavailable too
     cov = svc.calendar_coverage(NOW)
     assert cov["currencies"]["USD"]["covered"] is False
-    assert cov["currencies"]["USD"]["missing"] == ["bls_ics|fred_release_dates"]
+    assert cov["currencies"]["USD"]["missing"] == ["bls_ics|bls_schedule|fred_release_dates"]
     svc.repo.update_source("fred_release_dates", full_calendar=False, requires_key=True, status="ok", last_attempt_at=NOW,
                            last_success_at=NOW, last_error=None)
     assert svc.calendar_coverage(NOW)["currencies"]["USD"]["covered"] is True
+
+
+# ------------------------------------------------------------------------------------------- stored BLS schedule
+def test_stored_bls_schedule_gives_exact_eastern_times_and_keeps_usd_covered(official_svc):
+    """bls.gov refuses cloud servers; the stored copy of its schedule (bls_schedule) covers USD instead."""
+    from aurum.market_intelligence.official_calendars import BlsScheduleProvider
+    cfg = C.section("official_calendars")["providers"]["bls_schedule"]
+    evs = BlsScheduleProvider(cfg).fetch(date(2027, 1, 1), date(2027, 1, 31))
+    nfp = next(e for e in evs if e.name == "Employment Situation")
+    assert nfp.scheduled_at == datetime(2027, 1, 8, 13, 30, tzinfo=UTC)          # 08:30 EST
+    assert nfp.importance == "high" and nfp.time_precision == "exact" and nfp.currency == "USD"
+    jul = BlsScheduleProvider(cfg).fetch(date(2027, 7, 1), date(2027, 7, 31))
+    assert next(e for e in jul if e.name == "Consumer Price Index").scheduled_at == datetime(2027, 7, 14, 12, 30, tzinfo=UTC)
+    make, clock = official_svc
+    svc = make(fail={"bls.gov"})
+    svc.refresh_calendar(2, 30)
+    assert svc.calendar_coverage(NOW)["currencies"]["USD"]["covered"] is True
+
+
+def test_stored_bls_schedule_fails_loudly_once_it_runs_out(tmp_path):
+    from aurum.market_intelligence.http import ProviderError
+    from aurum.market_intelligence.official_calendars import BlsScheduleProvider
+    f = tmp_path / "bls.yaml"
+    f.write_text('releases:\n  - {at: "2027-01-08T08:30", release: "Employment Situation"}\n', encoding="utf-8")
+    cfg = {**C.section("official_calendars")["providers"]["bls_schedule"], "file": str(f)}
+    with pytest.raises(ProviderError, match="ends 2027-01-08"):
+        BlsScheduleProvider(cfg).fetch(date(2027, 1, 1), date(2027, 2, 1))
+
+
+def test_bls_schedule_update_reads_a_downloaded_bls_ics(tmp_path):
+    from typer.testing import CliRunner
+    from aurum.market_intelligence.cli import intelligence_app
+    ics = tmp_path / "bls.ics"
+    ics.write_text("BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Employment Situation\nDTSTART;TZID=US-Eastern:20280107T083000\n"
+                   "END:VEVENT\nBEGIN:VEVENT\nSUMMARY:Employment Situation of Veterans\nDTSTART;TZID=US-Eastern:20280110T100000\n"
+                   "END:VEVENT\nEND:VCALENDAR\n", encoding="utf-8")
+    out = tmp_path / "sched.yaml"
+    r = CliRunner().invoke(intelligence_app, ["bls-schedule-update", "--ics", str(ics), "--out", str(out)])
+    assert r.exit_code == 0, r.output
+    import yaml
+    data = yaml.safe_load(out.read_text())
+    assert data["releases"] == [{"at": "2028-01-07T08:30", "release": "Employment Situation"}]

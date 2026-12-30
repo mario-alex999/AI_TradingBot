@@ -1,0 +1,85 @@
+# BLS release schedule (US Eastern time), copied from https://www.bls.gov/schedule/news_release/bls.ics.
+# bls.gov refuses AURUM's cloud servers, so the bls_schedule provider reads this file instead. Only the releases matched
+# by official_calendars.providers.bls_ics.releases are kept. Regenerate it, do not edit by hand:
+#   python -m aurum.cli intelligence bls-schedule-update --ics <bls.ics downloaded in a browser>
+retrieved_at: "2026-12-30"
+source: https://www.bls.gov/schedule/news_release/bls.ics
+releases:
+  - {at: "2026-12-01T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2026-12-04T08:30", release: "Employment Situation"}
+  - {at: "2026-12-08T08:30", release: "Productivity and Costs"}
+  - {at: "2026-12-10T08:30", release: "Consumer Price Index"}
+  - {at: "2026-12-15T08:30", release: "Producer Price Index"}
+  - {at: "2026-12-17T08:30", release: "U.S. Import and Export Price Indexes"}
+  - {at: "2027-01-05T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2027-01-08T08:30", release: "Employment Situation"}
+  - {at: "2027-01-13T08:30", release: "Consumer Price Index"}
+  - {at: "2027-01-14T08:30", release: "Producer Price Index"}
+  - {at: "2027-01-15T08:30", release: "U.S. Import and Export Price Indexes"}
+  - {at: "2027-01-29T08:30", release: "Employment Cost Index"}
+  - {at: "2027-02-02T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2027-02-04T08:30", release: "Productivity and Costs"}
+  - {at: "2027-02-05T08:30", release: "Employment Situation"}
+  - {at: "2027-02-11T08:30", release: "Consumer Price Index"}
+  - {at: "2027-02-12T08:30", release: "Producer Price Index"}
+  - {at: "2027-02-17T08:30", release: "U.S. Import and Export Price Indexes"}
+  - {at: "2027-03-04T08:30", release: "Productivity and Costs"}
+  - {at: "2027-03-05T08:30", release: "Employment Situation"}
+  - {at: "2027-03-09T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2027-03-10T08:30", release: "Consumer Price Index"}
+  - {at: "2027-03-12T08:30", release: "Producer Price Index"}
+  - {at: "2027-03-17T08:30", release: "U.S. Import and Export Price Indexes"}
+  - {at: "2027-03-30T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2027-04-02T08:30", release: "Employment Situation"}
+  - {at: "2027-04-13T08:30", release: "Consumer Price Index"}
+  - {at: "2027-04-14T08:30", release: "Producer Price Index"}
+  - {at: "2027-04-16T08:30", release: "U.S. Import and Export Price Indexes"}
+  - {at: "2027-04-30T08:30", release: "Employment Cost Index"}
+  - {at: "2027-05-04T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2027-05-06T08:30", release: "Productivity and Costs"}
+  - {at: "2027-05-07T08:30", release: "Employment Situation"}
+  - {at: "2027-05-12T08:30", release: "Consumer Price Index"}
+  - {at: "2027-05-13T08:30", release: "Producer Price Index"}
+  - {at: "2027-05-14T08:30", release: "U.S. Import and Export Price Indexes"}
+  - {at: "2027-06-02T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2027-06-03T08:30", release: "Productivity and Costs"}
+  - {at: "2027-06-04T08:30", release: "Employment Situation"}
+  - {at: "2027-06-10T08:30", release: "Consumer Price Index"}
+  - {at: "2027-06-11T08:30", release: "Producer Price Index"}
+  - {at: "2027-06-16T08:30", release: "U.S. Import and Export Price Indexes"}
+  - {at: "2027-06-29T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2027-07-02T08:30", release: "Employment Situation"}
+  - {at: "2027-07-14T08:30", release: "Consumer Price Index"}
+  - {at: "2027-07-15T08:30", release: "Producer Price Index"}
+  - {at: "2027-07-16T08:30", release: "U.S. Import and Export Price Indexes"}
+  - {at: "2027-07-30T08:30", release: "Employment Cost Index"}
+  - {at: "2027-08-03T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2027-08-05T08:30", release: "Productivity and Costs"}
+  - {at: "2027-08-06T08:30", release: "Employment Situation"}
+  - {at: "2027-08-10T08:30", release: "Producer Price Index"}
+  - {at: "2027-08-11T08:30", release: "Consumer Price Index"}
+  - {at: "2027-08-13T08:30", release: "U.S. Import and Export Price Indexes"}
+  - {at: "2027-08-31T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2027-09-02T08:30", release: "Productivity and Costs"}
+  - {at: "2027-09-03T08:30", release: "Employment Situation"}
+  - {at: "2027-09-10T08:30", release: "Producer Price Index"}
+  - {at: "2027-09-14T08:30", release: "Consumer Price Index"}
+  - {at: "2027-09-17T08:30", release: "U.S. Import and Export Price Indexes"}
+  - {at: "2027-10-05T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2027-10-08T08:30", release: "Employment Situation"}
+  - {at: "2027-10-14T08:30", release: "Consumer Price Index"}
+  - {at: "2027-10-15T08:30", release: "Producer Price Index"}
+  - {at: "2027-10-19T08:30", release: "U.S. Import and Export Price Indexes"}
+  - {at: "2027-10-29T08:30", release: "Employment Cost Index"}
+  - {at: "2027-11-02T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2027-11-04T08:30", release: "Productivity and Costs"}
+  - {at: "2027-11-05T08:30", release: "Employment Situation"}
+  - {at: "2027-11-10T08:30", release: "Consumer Price Index"}
+  - {at: "2027-11-12T08:30", release: "Producer Price Index"}
+  - {at: "2027-11-16T08:30", release: "U.S. Import and Export Price Indexes"}
+  - {at: "2027-12-01T10:00", release: "Job Openings and Labor Turnover Survey"}
+  - {at: "2027-12-03T08:30", release: "Employment Situation"}
+  - {at: "2027-12-07T08:30", release: "Productivity and Costs"}
+  - {at: "2027-12-10T08:30", release: "Consumer Price Index"}
+  - {at: "2027-12-15T08:30", release: "Producer Price Index"}
+  - {at: "2027-12-16T08:30", release: "U.S. Import and Export Price Indexes"}

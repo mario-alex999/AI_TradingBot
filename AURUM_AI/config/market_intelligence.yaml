@@ -217,9 +217,9 @@ macro:
 official_calendars:
   stale_after_hours: 168
   coverage:
-    # "a|b" = either one. bls.gov answers AURUM's cloud servers with HTTP 403, so FRED's release dates (free
-    # FRED_API_KEY) can stand in for the BLS releases (CPI, nonfarm payrolls, PPI).
-    USD: ["bls_ics|fred_release_dates", bea_ics, census_calendar]
+    # "a|b" = any one of them. bls.gov answers AURUM's cloud servers with HTTP 403, so the stored copy of its schedule
+    # (bls_schedule) or FRED's release dates (free FRED_API_KEY) stand in for bls_ics.
+    USD: ["bls_ics|bls_schedule|fred_release_dates", bea_ics, census_calendar]
     EUR: [eurostat_ical]
     GBP: [ons_releases]
   gaps:
@@ -232,7 +232,7 @@ official_calendars:
   providers:
     bls_ics:
       source_page: https://www.bls.gov/schedule/news_release/
-      releases:
+      releases: &bls_releases
         - {pattern: '^Employment Situation$', category: employment, subcategory: nfp, importance: high}
         - {pattern: '^Consumer Price Index$', category: inflation, subcategory: cpi, importance: high}
         - {pattern: '^Producer Price Index$', category: inflation, subcategory: ppi, importance: medium}
@@ -240,6 +240,12 @@ official_calendars:
         - {pattern: '^Employment Cost Index$', category: employment, subcategory: wages, importance: medium}
         - {pattern: '^Productivity and Costs$', category: employment, subcategory: productivity, importance: low}
         - {pattern: '^U\.S\. Import and Export Price Indexes$', category: inflation, subcategory: import_prices, importance: low}
+    bls_schedule:
+      # The same BLS schedule from a stored copy of bls.ics (bls.gov refuses cloud servers). Refresh each year when BLS
+      # publishes the next year's dates: `python -m aurum.cli intelligence bls-schedule-update --ics <downloaded bls.ics>`.
+      file: config/bls_release_schedule.yaml
+      source_page: https://www.bls.gov/schedule/news_release/
+      releases: *bls_releases
     bea_ics:
       source_page: https://www.bea.gov/news/schedule
       releases:
