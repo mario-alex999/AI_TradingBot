@@ -436,3 +436,16 @@ def test_long_provider_ids_fit_the_column_deterministically():
     from aurum.market_intelligence.official_calendars import stable_id
     long = "x" * 200
     assert len(stable_id(long)) == 96 and stable_id(long) == stable_id(long) and stable_id("short") == "short"
+
+
+def test_fred_release_dates_stand_in_for_a_refused_bls_calendar(official_svc):
+    """bls.gov refuses cloud servers (HTTP 403); FRED's release dates for the same releases keep USD covered."""
+    make, clock = official_svc
+    svc = make(fail={"bls.gov"})
+    svc.refresh_calendar(2, 30)
+    cov = svc.calendar_coverage(NOW)
+    assert cov["currencies"]["USD"]["covered"] is False
+    assert cov["currencies"]["USD"]["missing"] == ["bls_ics|fred_release_dates"]
+    svc.repo.update_source("fred_release_dates", full_calendar=False, requires_key=True, status="ok", last_attempt_at=NOW,
+                           last_success_at=NOW, last_error=None)
+    assert svc.calendar_coverage(NOW)["currencies"]["USD"]["covered"] is True

@@ -34,7 +34,7 @@ def test_demo_limit_order_end_to_end(x):
     assert len(x.broker.sent) == 1
     ins = x.broker.sent[0]
     assert ins.action == "BUY_LIMIT" and ins.open_price == Decimal("1.10010") and ins.volume == Decimal("0.10")
-    assert ins.stop_loss == Decimal("1.09810") and ins.take_profit == Decimal("1.10510") and ins.magic == MAGIC
+    assert ins.stop_loss == Decimal("1.09810") and ins.take_profit == Decimal("1.10610") and ins.magic == MAGIC
     assert ins.client_id == client_id_for(row["execution_request_id"]) and ins.slippage_points is None
     assert ins.expires_at is not None and row["order_expires_at"] and row["order_type"] == "BUY_LIMIT"
     assert row["broker_order_id"] and row["position_id"] is None
@@ -218,7 +218,7 @@ def test_market_entry_needs_one_spread_and_at_most_the_fraction_of_the_stop(x):
 
 
 def test_sell_enters_at_market_when_the_bid_is_slightly_above_the_entry(x):
-    x.approved(symbol="EURUSD", direction="SELL", entry="1.10100", stop_loss="1.10300", take_profits=["1.09600"])
+    x.approved(symbol="EURUSD", direction="SELL", entry="1.10100", stop_loss="1.10300", take_profits=["1.09500"])
     x.broker.prices["EURUSD"] = (Decimal("1.10130"), Decimal("1.10140"))     # bid 0.00030 above the SELL entry
     x.svc.run_once()
     assert x.actions() == ["SELL"] and x.only()["status"] == ST.FILLED and x.broker.sent[0].slippage_points == 30
@@ -233,7 +233,7 @@ def test_market_entry_switched_off_keeps_waiting(x):
 
 
 def test_sell_limit_rests_above_the_bid(x):
-    x.approved(symbol="EURUSD", direction="SELL", entry="1.10100", stop_loss="1.10300", take_profits=["1.09600"])
+    x.approved(symbol="EURUSD", direction="SELL", entry="1.10100", stop_loss="1.10300", take_profits=["1.09500"])
     x.svc.run_once()
     ins = x.broker.sent[0]
     assert x.only()["status"] == ST.PLACED and ins.action == "SELL_LIMIT" and ins.open_price == Decimal("1.10100")
@@ -392,7 +392,7 @@ def test_daily_cap_holds_further_orders(x):
     x.make(execution_max_orders_per_day=1)
     x.approved(1)
     x.svc.run_once()
-    x.approved(2, symbol="GBPUSD", entry="1.27012", stop_loss="1.26812", take_profits=["1.27512"])
+    x.approved(2, symbol="GBPUSD", entry="1.27012", stop_loss="1.26812", take_profits=["1.27612"])
     x.svc.run_once()
     statuses = sorted(r["status"] for r in x.svc.requests()["items"])
     assert statuses == [ST.PLACED, ST.WAITING] and len(x.broker.sent) == 1
@@ -601,7 +601,7 @@ def test_module06_unreachable_leaves_the_resting_order(x):
 
 def test_take_profit_reached_first_cancels(x):
     _placed(x)
-    x.broker.prices["EURUSD"] = (Decimal("1.10520"), Decimal("1.10530"))
+    x.broker.prices["EURUSD"] = (Decimal("1.10620"), Decimal("1.10630"))
     x.svc.run_once()
     assert x.only()["status"] == ST.CANCELLED and "take-profit" in x.only()["message"]
 

@@ -144,7 +144,7 @@ class StaticPositions:
 def idea(n: int | str = 1, clock: Clock | None = None, **over: Any) -> dict[str, Any]:
     now = (clock or Clock())()
     raw = {"idea_id": f"idea-{n}", "symbol": "EURUSD", "market": "forex", "direction": "BUY", "entry": "1.10010",
-           "stop_loss": "1.09810", "take_profits": ["1.10510"], "timeframe": "H1", "strategy": "trend_pullback",
+           "stop_loss": "1.09810", "take_profits": ["1.10610"], "timeframe": "H1", "strategy": "trend_pullback",
            "created_at": now.isoformat(), "expires_at": (now + timedelta(hours=2)).isoformat(),
            "analysis_version": f"test:{n}:v1", "correlation_id": f"corr-{n}", "schema_version": "1.0",
            "ai_summary": "Test idea.", "ai_confidence": 62,

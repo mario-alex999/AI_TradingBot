@@ -45,6 +45,9 @@ risk.assessment.completed / .requires_review / .blocked (Module 06, for a WF08-0
 * **Limit-only blocks.** A WF08-03 assessment whose stored result has `module_07.override_possible: true` (every hard
   block is in Module 06 `OVERRIDABLE`, no error) is handed to Module 07 like a passed one while Module 07's
   `review.allow_risk_override` is on. Any other block is skipped with "its block cannot be overridden".
+* **Approval policy limits.** Module 07 opens a request only for ideas that pass its policy `intake` (score strictly
+  above 60, reward-to-risk at least 1:3, at most 5 new ideas a day; APPROVAL_STATE_MACHINE.md). An idea it filters is
+  reported as `skipped` with the reason ("Not sent: ..."), not as a failure, and nobody is notified.
 * **Notified once.** An idea that already has a Module 07 request is skipped, so repeated or overlapping runs cannot
   notify twice. Module 07's own intake check also refuses duplicates.
 * **One assessment per request.** Module 07 runs its own Module 06 check when it opens the request. Module 06 allows

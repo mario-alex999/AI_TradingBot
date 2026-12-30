@@ -169,7 +169,9 @@ class MarketIntelligenceService:
         schedule_ok = fresh("official_schedule", off_stale_h)
         currencies = {}
         for ccy, provs in (oc.get("coverage") or {}).items():
-            missing = [p for p in provs if not fresh(p, off_stale_h)] + ([] if schedule_ok else ["official_schedule"])
+            # "a|b": either provider covers that part (e.g. BLS's own calendar or FRED's release dates for the same releases)
+            missing = [p for p in provs if not any(fresh(alt.strip(), off_stale_h) for alt in str(p).split("|"))] \
+                + ([] if schedule_ok else ["official_schedule"])
             currencies[str(ccy)] = {"covered": not missing, "providers": list(provs), "missing": missing}
         gaps = {k: list(v) for k, v in (oc.get("gaps") or {}).items()}
         if fresh_full:

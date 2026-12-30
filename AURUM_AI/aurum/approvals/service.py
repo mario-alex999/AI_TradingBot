@@ -761,6 +761,14 @@ class ApprovalService:
             errs.append("There is no Module 06 assessment to rely on.")
         if req.risk_assessed_at is None or (now - req.risk_assessed_at).total_seconds() > rv.risk_max_age_seconds:
             errs.append(f"The risk assessment is older than {rv.risk_max_age_seconds} s. Revalidate the risk first.")
+        # 9b: the policy's minimum reward-to-risk, from the request's own prices. Not a Module 06 rule, so no risk override
+        # and no changed version (Request changes) can approve a trade below it.
+        floor = policy.intake.min_risk_reward
+        if floor > 0 and req.entry is not None and req.stop_loss is not None and req.take_profit is not None:
+            rr = intake.reward_to_risk(req.direction, D(req.entry), D(req.stop_loss), D(req.take_profit))
+            if rr is None or rr.quantize(Decimal("0.01")) < floor:
+                errs.append(f"Reward-to-risk is 1:{rr:.2f}, below the minimum 1:{floor} set in the approval policy."
+                            if rr is not None else "Reward-to-risk cannot be worked out from these prices.")
         # 10: market data freshness
         if quote_at is None:
             errs.append("No current quote is available for this instrument.")
@@ -2069,18 +2077,64 @@ class ApprovalService:
         or ApprovalError when the candidate cannot be accepted."""
         symbols = symbols if symbols is not None else self._symbols()
         uid = c["candidate_uid"]
+        with self.repo.read() as s:
+            known = s.get(TradeIdea, uid) is not None
+        if not known:
+            self._filter_candidate(c)
         raw = intake.from_module05(c, self.ideas.evidence(uid), self.ideas.ai_review(uid),
                                    symbols.get(c["symbol"], "unknown"), self.risk.normalised_entry(uid))
         return self.ingest(raw, source="module05", who=SYSTEM, source_ref=uid, supersedes=supersedes)
+
+    def _filter_candidate(self, c: dict[str, Any]) -> None:
+        """The policy's ``intake`` filters for a new Module 05 idea: final score, reward-to-risk to the first target and the
+        number of ideas already taken in today. Raises intake.IdeaFiltered when the idea must not become a request."""
+        pol = self.policy_obj().intake
+        score = D(c.get("confidence"))
+        if score is None or score <= pol.min_score:
+            raise intake.IdeaFiltered("SCORE_TOO_LOW", f"Score {score if score is not None else 'unknown'} is not above "
+                                                       f"{pol.min_score}.")
+        if pol.min_risk_reward > 0:
+            rr = D(c.get("risk_reward"))
+            if rr is None or rr.quantize(Decimal("0.01")) < pol.min_risk_reward:
+                raise intake.IdeaFiltered("RR_BELOW_MINIMUM", f"Reward-to-risk {rr:.2f} is below the minimum 1:{pol.min_risk_reward}."
+                                          if rr is not None else "Reward-to-risk is unknown.")
+        if pol.max_ideas_per_day:
+            taken = self.ideas_taken_today(pol.day_timezone)
+            if taken >= pol.max_ideas_per_day:
+                raise intake.IdeaFiltered("DAILY_LIMIT", f"{taken} ideas already sent today; the limit is {pol.max_ideas_per_day} "
+                                                         f"a day ({pol.day_timezone}).")
+
+    def ideas_taken_today(self, zone: str = "UTC") -> int:
+        """Module 05 ideas that became approval requests since the start of today in ``zone`` (one per idea, whatever the
+        number of accounts it was sent to)."""
+        from zoneinfo import ZoneInfo
+        local = self.now().astimezone(ZoneInfo(zone))
+        start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+        with self.repo.read() as s:
+            return int(s.execute(select(func.count()).select_from(TradeIdea).where(TradeIdea.source == "module05",
+                                                                                  TradeIdea.created_at >= start)).scalar_one())
+
+    def _note_filtered(self, uid: str, exc: intake.IdeaFiltered) -> None:
+        """Audits a filtered idea once per reason, so the worker's every-tick retry does not repeat the entry."""
+        reason = f"{exc.code}: {exc.message}"[:1000]
+        with self.repo.write() as s:
+            seen = s.execute(select(ApprovalAuditLog.seq).where(ApprovalAuditLog.action == "idea.filtered_at_intake",
+                                                                ApprovalAuditLog.entity_id == uid,
+                                                                ApprovalAuditLog.reason.like(f"{exc.code}:%")).limit(1)).first()
+            if not seen:
+                self.repo.audit(s, actor="system", actor_kind="system", action="idea.filtered_at_intake",
+                                entity_type="trade_idea", entity_id=uid, idea_id=uid, at=self.now(), reason=reason,
+                                details={"code": exc.code})
 
     def sync_module05(self) -> dict[str, int]:
         """Takes new Module 05 candidates in, and closes Module 07 requests whose candidate Module 05 has since rejected or
         expired. Errors on one candidate do not stop the others."""
         if self.ideas is None:
             return {"ingested": 0, "closed": 0, "errors": 0}
-        ingested = closed = errors = 0
+        ingested = closed = errors = filtered = 0
         symbols = self._symbols()
-        for c in self.ideas.active_candidates():
+        # best first, so the daily limit keeps the highest-scoring of the ideas found at the same time
+        for c in sorted(self.ideas.active_candidates(), key=lambda r: -(float(r.get("confidence") or 0))):
             with self.repo.read() as s:
                 if s.get(TradeIdea, c["candidate_uid"]) is not None:
                     continue
@@ -2091,6 +2145,9 @@ class ApprovalService:
             try:
                 self.ingest_candidate(c, symbols)
                 ingested += 1
+            except intake.IdeaFiltered as exc:      # not an error: kept out by policy, and may pass later
+                filtered += 1
+                self._note_filtered(c["candidate_uid"], exc)
             except (intake.IntakeError, ApprovalError) as exc:
                 errors += 1
                 with self.repo.write() as s:
@@ -2115,7 +2172,7 @@ class ApprovalService:
                     closed += 1
                 except ApprovalError:
                     pass
-        return {"ingested": ingested, "closed": closed, "errors": errors}
+        return {"ingested": ingested, "closed": closed, "errors": errors, "filtered": filtered}
 
     def verify_decision(self, approval_id: str) -> dict[str, Any]:
         """Read-only check of a request's outcome, for whoever acts on it next (Module 08's WF08-05). Changes nothing.

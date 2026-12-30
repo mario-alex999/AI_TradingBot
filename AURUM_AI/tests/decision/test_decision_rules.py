@@ -41,7 +41,7 @@ def test_config_rejects_unknown_keys_and_bad_weights():
 
 def test_shipped_yaml_loads():
     from aurum.decision.config import load_decision_config
-    assert load_decision_config().gates["min_rr"] == 2.0
+    assert load_decision_config().gates["min_rr"] == 3.0
 
 
 # ------------------------------------------------------------------------------------ templates

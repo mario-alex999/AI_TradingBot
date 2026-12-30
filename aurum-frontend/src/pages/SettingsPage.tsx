@@ -18,6 +18,7 @@ import { canServer, useAuthStore } from '@/stores/authStore';
 import { UsersPanel } from '@/components/settings/UsersPanel';
 import { TelegramPanel } from '@/components/settings/TelegramPanel';
 import { ApprovalTimingPanel } from '@/components/settings/ApprovalTimingPanel';
+import { IdeaLimitsPanel } from '@/components/settings/IdeaLimitsPanel';
 import { useSignOut } from '@/hooks/useSession';
 import { toast } from '@/stores/toastStore';
 import { DISPLAY_TIMEZONES } from '@/config/sessions';
@@ -191,6 +192,7 @@ function Notifications() {
         </div>
       </SettingRow>
       {server && <TelegramPanel />}
+      {canServer(user, 'approvals:policy') && <IdeaLimitsPanel />}
       {canServer(user, 'approvals:policy') && <ApprovalTimingPanel />}
     </>
   );

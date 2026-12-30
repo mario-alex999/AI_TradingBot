@@ -28,6 +28,7 @@ from typing import Any, Callable
 
 from sqlalchemy import select
 
+from aurum.approvals.intake import IdeaFiltered
 from aurum.orchestration.config_model import ApprovalNotificationCfg
 
 WORKFLOW_ID = "wf08-04-approval-notification"
@@ -256,6 +257,8 @@ class ApprovalNotifier:
             # WF08-03's assessment is released inside Module 07, just before the request's own assessment: Module 06
             # allows one live assessment per idea (R047), so releasing it afterwards left every request BLOCKED.
             result = approvals.ingest_candidate(candidate, supersedes=st["assessment_id"])
+        except IdeaFiltered as exc:     # kept out by the approval policy (score, reward-to-risk, daily limit): not a failure
+            return {**base, "status": "skipped", "reason": f"Not sent: {exc.message}"[:300]}
         except Exception as exc:  # noqa: BLE001 - Module 07 refused or failed: nobody was notified
             return {**base, "status": "failed", "reason": f"Module 07 could not open the approval request: "
                                                           f"{getattr(exc, 'message', None) or exc}"[:300]}

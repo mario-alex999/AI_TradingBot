@@ -20,7 +20,8 @@ reported as missing when they do not.
    placed on the instrument's price grid (multiples of its tick size), because the broker accepts no other price and
    Module 06 blocks any other price (R013). A stop is rounded away from the entry, so it stays beyond the level it
    protects. A target is rounded toward the entry, so the reward is never overstated. Risk-reward is calculated from
-   the rounded prices.
+   the rounded prices. The first target is the nearest level giving at least `gates.min_rr` (3.0 since 30 Dec 2026, so
+   every published setup is at least 1:3 after spread; it was 2.0).
 4. Scores evidence deterministically (grades A-F) and runs hard gates.
 5. Optionally asks an AI reviewer. It can lower a candidate or reject it, and it can never raise or create one.
 6. Saves a final decision and publishes candidates for human review.

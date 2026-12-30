@@ -81,7 +81,7 @@ def _screen(risk, n, stop="1.09830", key=None):
     """WF08-03's screening assessment of the idea, made before Module 07 sees it. Its parameters differ from Module 07's
     proposal (here: the stop), as they did live, so R047 treats the two as conflicting. ``key`` gives it another
     idempotency key (an assessment that is not a screening)."""
-    proposal = {"symbol": "EURUSD", "direction": "BUY", "entry": "1.10010", "stop_loss": stop, "take_profit": "1.10510",
+    proposal = {"symbol": "EURUSD", "direction": "BUY", "entry": "1.10010", "stop_loss": stop, "take_profit": "1.10610",
                 "strategy": "trend_pullback", "timeframe": "H1", "trade_idea_id": f"idea-{n}", "source": "module_05"}
     a = risk.assess(proposal, "wf08-03", f"c-{n}", key or f"wf08-03:idea-{n}:screen-{stop}")
     assert a["decision"] in ("PASS", "REVIEW"), (a["decision"], [v["rule_id"] + " " + v["message"] for v in a["rule_violations"] + a.get("errors", [])])
@@ -174,7 +174,7 @@ def test_r047_counts_one_live_assessment_per_idea_per_account(h):
         d += timedelta(days=1)
     risk = RiskService(h.engine, None, data=data, clock=h.clock)
     first = _screen(risk, 61)                                                   # account 12345
-    p = {"symbol": "EURUSD", "direction": "BUY", "entry": "1.10010", "stop_loss": "1.09810", "take_profit": "1.10510",
+    p = {"symbol": "EURUSD", "direction": "BUY", "entry": "1.10010", "stop_loss": "1.09810", "take_profit": "1.10610",
          "strategy": "trend_pullback", "timeframe": "H1", "trade_idea_id": "idea-61", "source": "module_07"}
     other = risk.assess({**p, "account_login": "22222"}, "module_07", "c", "idea-61:v1:22222")
     assert "R047" not in [v["rule_id"] for v in other["rule_violations"]], other["rule_violations"]

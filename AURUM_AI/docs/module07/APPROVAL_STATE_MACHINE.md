@@ -129,6 +129,28 @@ The approval screen shows the same price: `GET /approvals/{id}/price` (bid, ask,
 and the distance to the entry, stop-loss and take-profit in pips for forex or points otherwise). The dashboard polls it
 every 3 seconds while the request is open and disables **Approve** with the reason once a level is reached.
 
+## Which ideas become requests (policy `intake`)
+Since 30 Dec 2026 a Module 05 idea becomes an approval request only when all of these hold (`ApprovalService._filter_candidate`,
+checked by the worker's Module 05 sync and by WF08-04 before anything is stored or sent):
+
+| Setting | Seed and code default | Meaning |
+|---|---|---|
+| `intake.min_score` | 60 | The idea's Module 05 final score (0-100, an evidence score, not a probability of profit) must be **strictly above** it |
+| `intake.min_risk_reward` | 3 | Reward-to-risk to the first target at least 1:3 (0 = off) |
+| `intake.max_ideas_per_day` | 5 | New ideas a day across all symbols (0 = no limit). An idea sent to several accounts counts once |
+| `intake.day_timezone` | UTC | Where that day starts |
+
+A filtered idea is not stored, nobody is notified, and the reason is audited once per reason
+(`idea.filtered_at_intake`). It is checked again later, so an idea whose score rises, or that is still live on the next
+day, can still pass. When several ideas qualify at the same time the worker takes the highest scores first. Change the
+values in **Settings > Notifications > Which trade ideas reach you** (a new audited policy version).
+
+`intake.min_risk_reward` is also approval check 9b: a request whose own entry, stop-loss and take-profit give less than
+that reward-to-risk is refused at approval. It is a Module 07 policy check, not a Module 06 rule, so neither a risk
+override nor a changed version (Request changes) can approve a trade below it. Module 05 itself only publishes setups
+with at least 3R after spread (`gates.min_rr: 3.0` in `config/ai_engine.yaml`, which also picks targets at 3R or
+further).
+
 ## Expiry
 `Policy.expiry_window()` takes the shortest of the timeframe default (M5 5, M15 15, H1 60, H4 240, D1 1440 minutes), the
 symbol override, the strategy override and the high-volatility override. The result is clamped to
