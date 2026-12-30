@@ -56,7 +56,9 @@ on it.
 login there (role Administrator, their MT5 login in "Trading account(s)", a password of 12+ characters that you give
 them yourself), then use "Change accounts" on your own login to limit it to your account. Do it in that order: limiting
 yourself signs you out, and an administrator limited to one account can only manage logins on that account. Disable,
-re-enable and password resets stay on the command line.
+re-enable and resetting someone else's password stay on the command line. Anyone can change their own
+username, display name or password in Settings > Security ("Username and password"); it needs the current password and
+signs them out everywhere.
 
 **Or on a PC that reaches the production database** (passwords are asked for at a hidden prompt):
 

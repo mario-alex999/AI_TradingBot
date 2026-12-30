@@ -16,6 +16,7 @@ import { SessionConfigForm } from '@/components/settings/SessionConfigForm';
 import { useSettingsStore, type DateFormat, type NumberLocale } from '@/stores/settingsStore';
 import { canServer, useAuthStore } from '@/stores/authStore';
 import { UsersPanel } from '@/components/settings/UsersPanel';
+import { OwnLoginForm } from '@/components/settings/OwnLoginForm';
 import { TelegramPanel } from '@/components/settings/TelegramPanel';
 import { ApprovalTimingPanel } from '@/components/settings/ApprovalTimingPanel';
 import { IdeaLimitsPanel } from '@/components/settings/IdeaLimitsPanel';
@@ -232,14 +233,21 @@ function Security() {
           <div className="flex gap-2"><dt className="w-16 text-neutral">Role</dt><dd>{user && <Badge tone="gold">{ROLE_LABEL[user.role]}</Badge>}</dd></div>
         </dl>
       </SettingRow>
-      <SettingRow title="Password management" description="Passwords are handled exclusively by the backend authentication service and never touch browser storage.">
-        <Button
-          size="sm"
-          disabled
-          disabledReason={server ? 'An administrator resets passwords: python -m aurum.cli users reset-password <name>' : 'Demo workspace: sign in with a backend account first'}
-        >
-          Change password
-        </Button>
+      <SettingRow
+        title="Username and password"
+        description={
+          server
+            ? 'Change your own username, display name or password. Your current password is needed. Your role, accounts, approvals and Telegram link stay with the login. Saving signs you out everywhere, so you sign in again with the new details.'
+            : 'Passwords are handled exclusively by the backend authentication service and never touch browser storage.'
+        }
+      >
+        {server && user ? (
+          <OwnLoginForm username={user.username ?? ''} displayName={user.name} />
+        ) : (
+          <Button size="sm" disabled disabledReason="Demo workspace: sign in with a backend account first">
+            Change password
+          </Button>
+        )}
       </SettingRow>
       <SettingRow title="Admin key" description="Needed to record signal decisions and start analysis runs. Held in memory only, so it is gone when you reload this page. It is never saved in the browser.">
         <div className="flex items-center gap-2">

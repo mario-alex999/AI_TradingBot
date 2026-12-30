@@ -70,3 +70,14 @@ export const setUserAccounts = (username: string, accounts: string[] | null) =>
     `/auth/users/${encodeURIComponent(username)}/accounts`,
     accounts === null ? { all: true } : { accounts },
   );
+
+export interface OwnLoginChange {
+  currentPassword: string;
+  username?: string;
+  displayName?: string;
+  newPassword?: string;
+}
+
+/** Rename your own login and/or set a new password. Ends every session of the login, so you sign in again. */
+export const changeOwnLogin = (c: OwnLoginChange) =>
+  apiPost<{ user: ManagedUser; signedOut: boolean }>('/auth/me/login', c);

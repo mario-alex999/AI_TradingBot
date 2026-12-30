@@ -4,6 +4,8 @@ POST /auth/login     {username, password} -> sets the httpOnly session cookie; r
 POST /auth/logout    ends the session (CSRF required)
 GET  /auth/me        the signed-in user, their permissions and a fresh CSRF token
 GET  /auth/status    whether any user exists (the sign-in page explains how to create the first administrator)
+POST /auth/me/login  any signed-in person: rename their own login and/or set a new password
+                     {currentPassword, username?, displayName?, newPassword?}; ends all their sessions
 GET  /auth/users                     administrators: the people they may manage (never a password or its hash)
 POST /auth/users                     administrators: create a login {username, password, role, displayName, accounts}
 POST /auth/users/{username}/accounts administrators: limit a login to accounts {accounts: [...]} or {all: true}
@@ -126,6 +128,31 @@ def build_router(state: AppState, login_rate_per_minute: int = 10) -> APIRouter:
         return {"ready": True, "hasUsers": has_users,
                 "message": None if has_users else "No users yet. Create the first administrator with "
                                                   "`python -m aurum.cli users create <username> --role admin`."}
+
+    own_limiter = RateLimiter(5)
+
+    @r.post("/me/login")
+    def change_own_login(request: Request, response: Response, body: dict[str, Any] = Body(...)) -> Any:
+        """Your own login: a new username, display name and/or password. The current password is always required; the
+        login keeps its id (role, accounts, approvals, Telegram link). All your sessions end, so you sign in again."""
+        try:
+            who = authenticate(request)
+            if not who.is_human:
+                raise AuthError(403, "HUMAN_REQUIRED", "This action needs a signed-in person; services cannot perform it.")
+            if not own_limiter.allow(who.id):
+                raise AuthError(429, "RATE_LIMITED", "Too many attempts in a minute; wait a minute.")
+            u = auth_service(request).change_own_login(
+                who.id, str(body.get("currentPassword", "")),
+                username=str(body.get("username") or "") or None,
+                display_name=str(body.get("displayName") or "") or None,
+                new_password=str(body.get("newPassword") or "") or None)
+        except AuthError as exc:
+            return auth_error_response(exc)
+        if who.session_id:
+            _end_mt5_link(request, who.session_id)
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        response.headers["Cache-Control"] = "no-store"
+        return camelize({"user": dict(u, manageable=True), "signed_out": True})
 
     # ---- user management (administrators, from the dashboard) ---------------------------------------------------------
     Manage = Depends(require(perm.USERS, human=True))
