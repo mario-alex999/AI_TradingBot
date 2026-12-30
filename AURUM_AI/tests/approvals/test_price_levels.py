@@ -19,7 +19,7 @@ from aurum.database.connection import session_scope
 from aurum.database.models import Instrument, MarketTick
 from m07_harness import H
 
-# the harness idea: BUY EURUSD, entry 1.10010, stop-loss 1.09810, take-profit 1.10510
+# the harness idea: BUY EURUSD, entry 1.10010, stop-loss 1.09810, take-profit 1.10610
 
 
 class FakePrices:
@@ -91,7 +91,7 @@ def test_touch_in_stored_ticks_closes_even_if_price_came_back(h, p):
 
 def test_target_reached_before_the_entry_filled_closes_too(h, p):
     aid = h.ingest(3)["approval_id"]
-    p.bid, p.ask = Decimal("1.10520"), Decimal("1.10530")         # ask beyond the take-profit 1.10510
+    p.bid, p.ask = Decimal("1.10620"), Decimal("1.10630")         # ask beyond the take-profit 1.10610
     h.svc.close_dead_requests()
     v = h.view(aid)
     assert v["status"] == "INVALIDATED" and "take-profit" in v["status_reason"]
@@ -105,7 +105,7 @@ def test_closing_for_price_tells_module05_the_setup_played_out(h, p):
     with h.svc.repo.write() as s:                    # pretend this idea came from Module 05
         i = s.get(TradeIdea, "idea-11")
         i.source, i.source_ref = "module05", "cand-11"
-    p.bid, p.ask = Decimal("1.10520"), Decimal("1.10530")         # past the take-profit 1.10510
+    p.bid, p.ask = Decimal("1.10620"), Decimal("1.10630")         # past the take-profit 1.10610
     assert h.svc.close_dead_requests()["closed"] == 1
     fb = h.svc.repo.events(0, 1000, event_type="module05.feedback")
     assert len(fb) == 1
@@ -196,7 +196,7 @@ def test_price_view_distances(h, p):
     v = h.svc.price_view(aid, h.users["alice"])
     assert v["price_side"] == "ask" and v["price"] == Decimal("1.10110") and v["fresh"] is True
     assert v["to_entry"] == Decimal("0.00100") and v["to_entry_pips"] == Decimal("10.0")
-    assert v["to_stop_pips"] == Decimal("30.0") and v["to_target_pips"] == Decimal("40.0")
+    assert v["to_stop_pips"] == Decimal("30.0") and v["to_target_pips"] == Decimal("50.0")
     assert v["state"] == "waiting_for_entry" and v["reached"] is None and v["age_seconds"] == 3
     p.bid, p.ask = Decimal("1.09990"), Decimal("1.10000")
     assert h.svc.price_view(aid, h.users["alice"])["state"] == "through_entry"

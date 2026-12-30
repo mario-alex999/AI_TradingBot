@@ -22,6 +22,10 @@ Overridable (Module 06 `rules.OVERRIDABLE`):
 | R054 | Volatility regime |
 | R055 | Session or weekday restriction |
 
+Overriding R016 never lets a trade below the approval policy's floor through: `intake.min_risk_reward` (1:3 since
+30 Dec 2026) is a separate Module 07 approval check on the request's own prices, which no override changes
+(APPROVAL_STATE_MACHINE.md, "Which ideas become requests").
+
 Never overridable: account, specification and money-at-risk data (R001-R003), trade validity and broker stop rules
 (R010-R014), an invalid requested volume (R019), the loss limits and losing streak (R030-R033, R035, which lock the
 account), margin (R037), a duplicate idea (R047), market closed (R050), a stale quote (R051), an active risk lock

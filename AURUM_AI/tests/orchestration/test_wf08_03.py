@@ -64,7 +64,7 @@ def idea(h, symbol="EURUSD", status="new", expires_in=timedelta(hours=4), entry=
     with session_scope(h.engine) as s:
         s.add(TradeCandidate(candidate_uid=uid, idempotent_key=uuid.uuid4().hex, symbol=symbol, timeframe="H1",
                              template="fair_value_gap_retracement", direction="long", as_of=NOW, entry_low=entry,
-                             entry_high=entry + 0.001, stop_loss=entry - 0.005, take_profit=entry + 0.01, risk_reward=2.0,
+                             entry_high=entry + 0.001, stop_loss=entry - 0.005, take_profit=entry + 0.018, risk_reward=3.1,
                              deterministic_score=70.0, confidence=70.0, grade="B", status=status, expires_at=NOW + expires_in,
                              invalidation="below the gap", market_condition="trend", first_seen_run="r1", last_seen_run="r1",
                              input_hash="h"))

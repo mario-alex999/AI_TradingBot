@@ -28,6 +28,18 @@ class IntakeError(ValueError):
         self.code, self.message, self.details = code, message, details
 
 
+class IdeaFiltered(IntakeError):
+    """A valid Module 05 idea that the approval policy's ``intake`` filters keep from becoming a request (score, reward-to-
+    risk or the daily limit). Nothing is stored and nobody is notified; the idea can pass later (e.g. on a new day)."""
+
+
+def reward_to_risk(direction: str, entry: Decimal, stop: Decimal, target: Decimal) -> Decimal | None:
+    """Reward-to-risk to ``target`` from the trade's own prices, or None when the stop distance is zero."""
+    sign = 1 if str(direction).upper() in ("BUY", "LONG") else -1
+    risk = sign * (entry - stop)
+    return sign * (target - entry) / risk if risk > 0 else None
+
+
 @dataclass(frozen=True)
 class IdeaPayload:
     """A validated trade idea. Prices are exact Decimals."""

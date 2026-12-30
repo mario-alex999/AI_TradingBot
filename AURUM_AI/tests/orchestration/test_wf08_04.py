@@ -25,7 +25,7 @@ from aurum.decision.db_models import CandidateEvidence
 from aurum.decision.repository import DecisionRepository
 from aurum.orchestration import approval_notifications as an
 from aurum.orchestration.approval_notifications import ApprovalNotifier, install
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 P = "/api/v1/orchestration"
 
@@ -195,6 +195,20 @@ def test_dry_run_off_switch_and_module_07_refusal(world):
     set_cfg(h, enabled=False)
     assert notifier.notify(uid)["status"] == "skipped" and notifier.pending()["items"] == []
     assert notifier.preflight()["proceed"] is False
+    with approvals.repo.read() as s:
+        assert s.execute(select(ApprovalRequest)).first() is None
+
+
+def test_an_idea_the_approval_policy_filters_is_skipped_not_failed(world):
+    """Score not above 60 (or below 1:3, or past 5 a day): WF08-04 reports it as skipped and nobody is notified."""
+    from aurum.decision.db_models import TradeCandidate
+    h, pre, approvals, notifier = world
+    uid = idea(h)
+    with session_scope(h.engine) as s:
+        s.execute(update(TradeCandidate).where(TradeCandidate.candidate_uid == uid).values(confidence=60.0))
+    pre.passed(uid)
+    out = notifier.notify(uid)
+    assert out["status"] == "skipped" and "not above 60" in out["reason"]
     with approvals.repo.read() as s:
         assert s.execute(select(ApprovalRequest)).first() is None
 

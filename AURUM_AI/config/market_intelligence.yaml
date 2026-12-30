@@ -217,7 +217,9 @@ macro:
 official_calendars:
   stale_after_hours: 168
   coverage:
-    USD: [bls_ics, bea_ics, census_calendar]
+    # "a|b" = either one. bls.gov answers AURUM's cloud servers with HTTP 403, so FRED's release dates (free
+    # FRED_API_KEY) can stand in for the BLS releases (CPI, nonfarm payrolls, PPI).
+    USD: ["bls_ics|fred_release_dates", bea_ics, census_calendar]
     EUR: [eurostat_ical]
     GBP: [ons_releases]
   gaps:

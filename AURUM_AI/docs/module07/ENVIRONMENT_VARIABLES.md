@@ -65,6 +65,9 @@ These are settings rather than environment variables, listed here for completene
   `honour_idea_expiry`, `until_idea_expiry` (false in code, true in the seed; switch it in Settings > Notifications >
   Approval timing: keep the request open
   until the trade idea expires, capped at `max_minutes`), `expiring_soon_minutes`.
+- `intake` (30 Dec 2026): `max_ideas_per_day` (5; 0 = no limit), `min_score` (60; the Module 05 score must be strictly
+  above it), `min_risk_reward` (3; also checked at approval; 0 = off), `day_timezone` (UTC). The same defaults in code and
+  seed; change them in Settings > Notifications > Which trade ideas reach you. See APPROVAL_STATE_MACHINE.md.
 - `review`:
   - `risk_review_policy` (`acknowledge` | `block`), `risk_max_age_seconds` (300), `market_data_max_age_seconds` (120; with
     `MARKET_DATA_BACKEND=metaapi` and `METAAPI_LIVE_QUOTES=true` a fresh live broker price also satisfies it).

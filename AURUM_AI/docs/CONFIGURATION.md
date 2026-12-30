@@ -27,7 +27,7 @@ hourly cap alone, and `/ai/providers` says so.
 - `bias`: timeframes, weights, `min_agreement`.
 - `regime`: which timeframes and volatility states define a regime.
 - `decision`: `min_grades`, `strong_grade`, `insufficient_after_missing`.
-- `gates`: `min_rr`, correlation groups, session filters, `quality_lookback_candles`.
+- `gates`: `min_rr` (3.0 = at least 1:3 after spread, also used to pick the first target), correlation groups, session filters, `quality_lookback_candles`.
 - `score`: weights (must add up to 100) and grade thresholds.
 - `sizing.default_risk_pct`: drives the size estimate.
 - `ai_review`: `max_retries` (default 0), `unavailable_confidence_cap`, `min_grade`.

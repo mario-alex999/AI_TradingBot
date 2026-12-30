@@ -94,8 +94,31 @@ class NotificationPolicy(_Strict):
     retry_max_attempts: int = Field(6, ge=1, le=20)
 
 
+class IntakePolicy(_Strict):
+    """Which Module 05 trade ideas become approval requests. Ideas that fail these filters are never sent to anyone."""
+    # at most this many new ideas a day across all symbols (0 = no limit); one idea sent to several accounts counts once
+    max_ideas_per_day: int = Field(5, ge=0, le=100)
+    # the idea's Module 05 final score (0-100, not a win probability) must be strictly above this
+    min_score: Decimal = Field(Decimal(60), ge=0, le=100)
+    # reward-to-risk to the first target, from the idea's own prices (0 = off). Also checked at approval, so a changed
+    # version or a risk override can never approve a trade below it
+    min_risk_reward: Decimal = Field(Decimal(3), ge=0, le=20)
+    day_timezone: str = "UTC"       # where the day of max_ideas_per_day starts and ends
+
+    @field_validator("day_timezone")
+    @classmethod
+    def _zone(cls, v: str) -> str:
+        from zoneinfo import ZoneInfo
+        try:
+            ZoneInfo(v)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"unknown time zone {v!r}") from exc
+        return v
+
+
 class Policy(_Strict):
     expiry: ExpiryPolicy = Field(default_factory=ExpiryPolicy)
+    intake: IntakePolicy = Field(default_factory=IntakePolicy)
     review: ReviewPolicy = Field(default_factory=ReviewPolicy)
     handoff: HandoffPolicy = Field(default_factory=HandoffPolicy)
     management: ManagementPolicy = Field(default_factory=ManagementPolicy)

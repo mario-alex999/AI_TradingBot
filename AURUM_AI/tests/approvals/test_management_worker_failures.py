@@ -280,7 +280,8 @@ def test_refused_module05_candidate_is_audited_once_not_every_tick(h):
 
     now = h.svc.now()
     cand = {"candidate_uid": "c-expired", "symbol": "EURUSD", "direction": "BUY", "entry_low": 1.0849, "entry_high": 1.0851,
-            "stop_loss": 1.083, "take_profit": 1.09, "risk_reward": 2.5, "timeframe": "H1", "template": "trend_pullback",
+            "stop_loss": 1.083, "take_profit": 1.0910, "risk_reward": 3.0, "confidence": 70.0, "timeframe": "H1",
+            "template": "trend_pullback",
             "as_of": (now - timedelta(hours=3)).isoformat(), "expires_at": (now - timedelta(hours=1)).isoformat(),
             "input_hash": "0" * 32, "status": "new"}
 
@@ -294,6 +295,6 @@ def test_refused_module05_candidate_is_audited_once_not_every_tick(h):
 
     h.svc.ideas = Ideas()
     assert h.svc.sync_module05()["errors"] == 1
-    assert h.svc.sync_module05() == {"ingested": 0, "closed": 0, "errors": 0}
+    assert h.svc.sync_module05() == {"ingested": 0, "closed": 0, "errors": 0, "filtered": 0}
     rows = [a for a in h.svc.audit_log(h.users["alice"], limit=500)["items"] if a["action"] == "idea.rejected_at_intake"]
     assert len(rows) == 1

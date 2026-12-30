@@ -16,6 +16,13 @@ expiry:
                             # found well before price reaches the entry can be approved later; by_timeframe is then unused
   expiring_soon_minutes: 2  # "expiring soon" notification
 
+intake:
+  # Which Module 05 ideas become approval requests. An idea that fails these is never sent.
+  max_ideas_per_day: 5      # new ideas a day, all symbols together (one idea sent to two accounts counts once; 0 = no limit)
+  min_score: "60"           # Module 05 final score must be strictly above this (a 0-100 score, not a probability of profit)
+  min_risk_reward: "3"      # reward-to-risk to the first target, at least 1:3; also checked again at approval (0 = off)
+  day_timezone: UTC         # where the day starts for max_ideas_per_day
+
 review:
   # Module 06 REVIEW: "acknowledge" = the approver must accept each warning explicitly; "block" = cannot be approved.
   risk_review_policy: acknowledge

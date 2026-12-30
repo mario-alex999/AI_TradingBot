@@ -41,6 +41,9 @@ Module 08 integration registry checks it in-process at `/monitoring/health`. The
 workflow was added for them. Long backtests (weeks of history) are not run by the hosted worker: each replayed hour costs
 several seconds on the hosted API, so even the 300-second strategy-evaluation function covers about a day. Run them with
 `python -m aurum.cli decide backtest`.
+Which ideas reach a person (at most 5 a day, score above 60, at least 1:3) is not an n8n step either: Module 07 applies
+its approval policy `intake` before it opens a request, and WF08-04 reports a filtered idea as skipped
+([module07/APPROVAL_STATE_MACHINE.md](module07/APPROVAL_STATE_MACHINE.md)).
 The Trade Learning Agent
 ([TRADE_LEARNING_AGENT.md](TRADE_LEARNING_AGENT.md)) also runs inside the backend, as the worker's `learning` step
 (every 5 minutes, reads closed trades only); no n8n workflow was added for it. Trade-idea posts to a Telegram channel
