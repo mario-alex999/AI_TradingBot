@@ -241,3 +241,44 @@ def test_a_stop_missing_from_the_deals_comes_from_module_09s_broker_refreshed_re
     assert by_id["902"].stop_loss == D("1.27788") and by_id["902"].take_profit == D("1.28231")
     assert by_id["903"].stop_loss is None
     assert by_id["901"].stop_loss == D("2640")                     # a stop from the deals is used as it is
+
+
+def test_account_view_follows_the_chosen_account(h, db):
+    """The Risk page account card: each person's own account, not the most recently synced one."""
+    with h.engine.begin() as c:
+        c.execute(insert(AccountSnapshot).values(captured_at=NOW, login=2, currency="USD", trade_mode="DEMO", leverage=100,
+                                                 balance=500, equity=480, margin=0, margin_free=480, profit=-20))
+    svc = RiskService(h.engine, None, data=db, clock=h.clock)
+    assert svc.account()["account_login"] == 2                                     # unpinned: newest snapshot
+    one = svc.account(1)
+    assert one["account_login"] == 1 and float(one["equity"]) == 10000.0
+    assert svc.account(2)["account_login"] == 2 and float(svc.account(2)["equity"]) == 480.0
+    assert svc.portfolio(1) is not None
+
+
+def test_signed_in_people_only_see_their_own_account(monkeypatch):
+    import aurum.api.security as security
+    from aurum.api.routes.risk import _account_for
+    from aurum.risk.service import RiskError
+
+    class Who:
+        def __init__(self, scope):
+            self.account_scope = scope
+
+    def as_user(scope):
+        monkeypatch.setattr(security, "authenticate", lambda request: Who(scope))
+
+    as_user(["486472520"])
+    assert _account_for(None, None) == 486472520                                  # Clinton: his own by default
+    assert _account_for(None, "486472520") == 486472520
+    with pytest.raises(RiskError) as exc:
+        _account_for(None, "492093735")
+    assert exc.value.status == 403
+    as_user(None)                                                                  # every account: as asked
+    assert _account_for(None, "492093735") == 492093735 and _account_for(None, None) is None
+    as_user([])
+    with pytest.raises(RiskError):
+        _account_for(None, None)
+    with pytest.raises(RiskError):
+        as_user(None)
+        _account_for(None, "abc")

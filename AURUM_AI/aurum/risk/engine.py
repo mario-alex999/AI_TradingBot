@@ -601,6 +601,14 @@ class RiskEngine:
                                      payload=jsonable([i.__dict__ for i in pf.items]))
 
     # ---- account / portfolio reads for the dashboard -------------------------------------------------------------------
+    def for_account(self, login: int | None) -> "RiskEngine":
+        """The engine pinned to one MT5 account (balance, positions, loss history from that account only)."""
+        if login is None or getattr(self, "_pinned", None) is not None or not hasattr(self.data, "with_account"):
+            return self
+        pinned = copy.copy(self)
+        pinned.data, pinned._pinned = self.data.with_account(login), login
+        return pinned
+
     def account_status(self) -> dict[str, Any]:
         now = self.clock()
         cfg, version, meta = self.repo.active_config()
@@ -611,7 +619,8 @@ class RiskEngine:
             acknowledged = bool(a.consecutive_losses) and streak_fingerprint(a.streak_trade_ids) in self.repo.acknowledged_streaks(s)
         overall = ("DATA_UNAVAILABLE" if not a.usable else "BLOCKED" if locks
                    else self._limit_status(a, cfg, streak_acknowledged=acknowledged, login=self._login_of(a)))
-        return jsonable({"overall_status": overall, "config_version": version, "profile": meta.get("profile"),
+        return jsonable({"overall_status": overall, "account_login": self._login_of(a), "config_version": version,
+                         "profile": meta.get("profile"),
                          "active_locks": len(locks), **self.account_view(a, cfg), "streak_acknowledged": acknowledged,
                          "limits_off": sorted(r for r in ACCOUNT_SWITCHABLE if cfg.account_rule_off(r, self._login_of(a))),
                          "computed_at": now})

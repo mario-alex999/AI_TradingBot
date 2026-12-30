@@ -273,11 +273,11 @@ class RiskService:
         return jsonable(out)
 
     # ---- dashboards ----------------------------------------------------------------------------------------------------
-    def account(self) -> dict[str, Any]:
-        return self.engine.account_status()
+    def account(self, login: int | None = None) -> dict[str, Any]:
+        return self.engine.for_account(login).account_status()
 
-    def portfolio(self) -> dict[str, Any]:
-        return self.engine.portfolio_status()
+    def portfolio(self, login: int | None = None) -> dict[str, Any]:
+        return self.engine.for_account(login).portfolio_status()
 
     def health(self) -> dict[str, Any]:
         now = self.clock()

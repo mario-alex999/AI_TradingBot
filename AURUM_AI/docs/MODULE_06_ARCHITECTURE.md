@@ -85,6 +85,13 @@ rule off counts as weakening (`account_rules.<login>.<rule>: disabled`), so it n
 the version history with its reason. It never releases an active lock. The kill switch, manual locks and every data,
 market, margin and safety rule still apply. Dashboard: Risk > Settings > "Loss locks for one account" (admin key).
 
+### Which account the Risk page shows
+
+`GET /risk/account` and `GET /risk/portfolio` take `?account=<MT5 login>` and report `accountLogin`. A signed-in person
+limited to some accounts (Settings > Users) sees their own account, the first one by default, and gets 403 for any other.
+A person allowed every account, a service token or an unauthenticated caller gets the account asked for, or the most recently
+synced account when none is given.
+
 ## Trading calendar
 Trading days run from 17:00 to 17:00 in America/New_York, following DST, so a day can be 23 or 25 hours long. Weeks
 are ISO weeks of trading days, and months are calendar months of trading days.

@@ -84,7 +84,7 @@ export function AccountOverview({ query }: { query: UseQueryResult<Sourced<RiskA
 
       <Card>
         <CardHeader
-          title="Loss limits"
+          title={a.accountLogin ? `Loss limits · account ${a.accountLogin}` : 'Loss limits'}
           subtitle={`Measured on ${a.lossBasis}, trading day rolls at 17:00 New York. Deposits and withdrawals are excluded.`}
           actions={<Badge tone={STATUS_TONE[a.overallStatus]}>{STATUS_LABEL[a.overallStatus]}</Badge>}
         />
