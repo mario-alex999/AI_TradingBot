@@ -34,7 +34,7 @@ The effective configuration is fingerprinted (a SHA-256 prefix, `configFingerpri
 | `classification` | `rules: [{category, subcategory, patterns, default_importance, currencies?}]`, `country_currency` |
 | `fred_releases` | `releases: [{name pattern, category, subcategory, importance, time, timezone}]` |
 | `macro` | `stale_after_days.{policy_rate,monthly,daily}`, `rate_history_start` |
-| `official_calendars` | `stale_after_hours` (168); `coverage.{CCY}: [providers]`; `gaps.{CCY or other}: [text]`; `providers.<bls_ics / bea_ics / census_calendar / ons_releases / eurostat_ical>` with `enabled`, `url`, `releases: [{pattern, category, subcategory, importance}]`, plus `queries` (ONS) and `require_category`, `all_day_time`, `all_day_timezone`, `uid_unstable` (Eurostat) |
+| `official_calendars` | `stale_after_hours` (168); `coverage.{CCY}: [providers]`; `gaps.{CCY or other}: [text]`; `providers.<bls_ics / bls_schedule / bea_ics / census_calendar / ons_releases / eurostat_ical>` (`bls_schedule` also takes `file`) with `enabled`, `url`, `releases: [{pattern, category, subcategory, importance}]`, plus `queries` (ONS) and `require_category`, `all_day_time`, `all_day_timezone`, `uid_unstable` (Eurostat) |
 | `performance` | `analysis_cache_seconds` (60) |
 
 Change `scoring.methodology_version` whenever weights or formulas change.
@@ -47,7 +47,7 @@ Change `scoring.methodology_version` whenever weights or formulas change.
 | `official_series` | keyless official indicator series: `source` = eurostat (`dataset`, `params`), bls (`series`), treasury (`column`), ons (`path`) or ecb_data_portal (`flow`, `key`) |
 | `fred_series` | FRED series IDs (used only with `FRED_API_KEY`) |
 
-**Maintenance.** Meeting dates come from the banks' published calendars and are marked with `verified_on`. When a bank publishes a new year, run `python -m aurum.cli intelligence meetings-update`: it writes the official dates to `config/central_banks.meetings.yaml`, which is merged in at load (union only). `meetings-check` reports differences without writing anything. Dates are never inferred.
+**Maintenance.** Meeting dates come from the banks' published calendars and are marked with `verified_on`. When a bank publishes a new year, run `python -m aurum.cli intelligence meetings-update`: it writes the official dates to `config/central_banks.meetings.yaml`, which is merged in at load (union only). `meetings-check` reports differences without writing anything. Dates are never inferred. The BLS release schedule works the same way: bls.gov refuses cloud servers, so a browser-downloaded `bls.ics` goes through `python -m aurum.cli intelligence bls-schedule-update --ics <file>` into `config/bls_release_schedule.yaml` (refresh before late November each year; see ECONOMIC_CALENDAR.md).
 
 ## Instrument settings
 Symbols and trading hours come from Module 01's `config/instruments.yaml`. Module 04 reads them and does not duplicate them.

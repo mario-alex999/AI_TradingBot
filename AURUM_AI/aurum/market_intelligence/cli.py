@@ -14,6 +14,7 @@
     intelligence analyze --symbol EURUSD [--persist] [--json]
     intelligence meetings-check                      configured vs official central-bank meeting dates
     intelligence meetings-update                     write official dates to config/central_banks.meetings.yaml
+    intelligence bls-schedule-update --ics bls.ics   store the BLS release schedule (config/bls_release_schedule.yaml)
     intelligence status
     intelligence export --symbol EURUSD [--out data/exports]
 
@@ -137,6 +138,34 @@ def meetings_check(as_json: bool = typer.Option(False, "--json")) -> None:
 def meetings_update(as_json: bool = typer.Option(False, "--json")) -> None:
     """Write the official meeting dates to config/central_banks.meetings.yaml (additive overlay)."""
     _meetings(True, as_json)
+
+
+@intelligence_app.command("bls-schedule-update")
+def bls_schedule_update(ics: Path = typer.Option(..., "--ics", help="bls.ics downloaded in a browser from "
+                                                                    "https://www.bls.gov/schedule/news_release/bls.ics"),
+                        out: Optional[Path] = typer.Option(None, "--out")) -> None:
+    """Store the BLS release schedule for the bls_schedule provider (bls.gov refuses cloud servers)."""
+    import yaml
+
+    from aurum.config import PROJECT_ROOT
+    from aurum.market_intelligence.config import load_mi_config
+    from aurum.market_intelligence.official_calendars import ReleaseRules, schedule_from_ics
+    text = ics.read_text(encoding="utf-8", errors="replace")
+    if "BEGIN:VCALENDAR" not in text:
+        console.print("[red]That file is not an iCalendar document.[/]")
+        raise typer.Exit(1)
+    prov = (load_mi_config().section("official_calendars").get("providers") or {}).get("bls_schedule") or {}
+    rows = schedule_from_ics(text, ReleaseRules(prov.get("releases") or []))
+    if not rows:
+        console.print("[red]No matching BLS releases in that file; nothing written.[/]")
+        raise typer.Exit(1)
+    target = out or PROJECT_ROOT / "config" / "bls_release_schedule.yaml"
+    head = target.read_text(encoding="utf-8").split("retrieved_at:")[0] if target.exists() else ""
+    body = yaml.safe_dump({"retrieved_at": datetime.now(UTC).date().isoformat(),
+                           "source": "https://www.bls.gov/schedule/news_release/bls.ics", "releases": rows},
+                          sort_keys=False, allow_unicode=True, width=200)
+    target.write_text(head + body, encoding="utf-8")
+    console.print(f"Wrote {len(rows)} releases ({rows[0]['at'][:10]} to {rows[-1]['at'][:10]}) to {target}.")
 
 
 @intelligence_app.command("sessions")

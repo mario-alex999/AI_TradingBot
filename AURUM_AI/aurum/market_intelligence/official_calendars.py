@@ -7,6 +7,12 @@
 | census_calendar   | US Census Bureau              | HTML table https://www.census.gov/economic-indicators/calendar-listview.html      | exact, ET |
 | ons_releases      | UK Office for National Stats  | JSON       https://api.beta.ons.gov.uk/v1/search/releases                        | exact, UTC|
 | eurostat_ical     | Eurostat                      | iCalendar  https://ec.europa.eu/eurostat/o/calendars/eventsIcal                   | date only |
+| bls_schedule      | US Bureau of Labor Statistics | stored copy of bls.ics in config/bls_release_schedule.yaml (no download)        | exact, ET |
+
+bls.gov answers AURUM's cloud servers with HTTP 403, so ``bls_ics`` cannot be read there. ``bls_schedule`` reads the same
+schedule from a file in the repository, made from bls.ics with ``python -m aurum.cli intelligence bls-schedule-update
+--ics <file>``. BLS publishes the next year's dates in advance; once the file no longer covers the refresh window the
+provider fails with a message saying so, and USD coverage lapses instead of quietly going stale.
 
 These calendars carry the SCHEDULE only: they have no consensus forecasts and AURUM does not invent any. Each provider
 keeps only the releases matched by an explicit rule in ``config/market_intelligence.yaml`` (``official_calendars``);
@@ -281,8 +287,64 @@ class OnsReleasesProvider(_Agency):
         return out
 
 
+def schedule_from_ics(text: str, rules: ReleaseRules) -> list[dict[str, str]]:
+    """The timed releases of a BLS iCalendar that ``rules`` match, as ``{at: local ISO time, release}`` rows (sorted)."""
+    rows = []
+    for ev in parse_ics(text):
+        title = _unescape(ev.get("SUMMARY", ({}, ""))[1])
+        prop = ev.get("DTSTART")
+        if not title or rules.match(title) is None or not prop or not re.fullmatch(r"\d{8}T\d{6}", prop[1].strip()):
+            continue
+        local = datetime.strptime(prop[1].strip(), "%Y%m%dT%H%M%S")
+        rows.append({"at": local.strftime("%Y-%m-%dT%H:%M"), "release": title})
+    return sorted({(r["at"], r["release"]): r for r in rows}.values(), key=lambda r: (r["at"], r["release"]))
+
+
+class BlsScheduleProvider(_Agency):
+    """BLS release schedule from a stored copy (``file``, default config/bls_release_schedule.yaml). Times are US Eastern."""
+    name, publisher, country, currency = "bls_schedule", "US Bureau of Labor Statistics", "US", "USD"
+    DEFAULT_URL = "https://www.bls.gov/schedule/news_release/"
+    TZ = "America/New_York"
+
+    def _path(self) -> Any:
+        from pathlib import Path
+
+        from aurum.config import PROJECT_ROOT
+        f = Path(self.cfg.get("file") or "config/bls_release_schedule.yaml")
+        return f if f.is_absolute() else PROJECT_ROOT / f
+
+    def fetch(self, start: date, end: date) -> list[EconomicEvent]:
+        import yaml
+        path = self._path()
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except OSError as exc:
+            raise ProviderError(f"bls_schedule: cannot read {path.name}: {exc}", kind="parse") from exc
+        rows = data.get("releases") or []
+        if not rows:
+            raise ProviderError("bls_schedule: the stored BLS schedule is empty", kind="parse")
+        last = max(datetime.fromisoformat(str(r["at"])).date() for r in rows)
+        if last < end:
+            raise ProviderError(f"bls_schedule: the stored BLS schedule ends {last.isoformat()}, before {end.isoformat()}; "
+                                "refresh it with `python -m aurum.cli intelligence bls-schedule-update`", kind="stale")
+        tz = zone(self.TZ)
+        out = []
+        for r in rows:
+            local = datetime.fromisoformat(str(r["at"]))
+            title = str(r["release"])
+            rule = self.rules.match(title)
+            if rule is None or not (start <= local.date() <= end):
+                continue
+            at = local.replace(tzinfo=tz).astimezone(UTC)
+            out.append(_event(self.name, f"{title}|{local.date().isoformat()}", title, rule, at, self.TZ, "exact",
+                              self.country, self.currency, self.cfg.get("source_page") or self.url,
+                              {"summary": title, "local_time": str(r["at"]), "rule": rule["pattern"],
+                               "source": f"stored copy of bls.ics ({data.get('retrieved_at', 'date unknown')})"}))
+        return out
+
+
 AGENCY_PROVIDERS = {c.name: c for c in (BlsIcsProvider, BeaIcsProvider, CensusCalendarProvider, OnsReleasesProvider,
-                                        EurostatIcalProvider)}
+                                        EurostatIcalProvider, BlsScheduleProvider)}
 
 
 def build_agency_providers(cfg_section: dict[str, Any], http: HttpClient | None = None) -> list[Any]:
